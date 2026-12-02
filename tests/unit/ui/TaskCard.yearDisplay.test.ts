@@ -1,3 +1,4 @@
+import { observeTranslation as mockObserveTranslation, englishText as mockEnglishText, conceptDescriptor as mockConceptDescriptor } from "../../helpers/real-i18n";
 /**
  * TaskCard Year Display Tests
  *
@@ -14,10 +15,9 @@ import {
 
 import { TaskInfo } from '../../../src/types';
 import { TaskFactory } from '../../helpers/mock-factories';
-import { MockObsidian, App } from '../../__mocks__/obsidian';
+import { MockObsidian, App } from '../../helpers/obsidian-runtime';
 
 // Mock external dependencies
-jest.mock('obsidian');
 
 // We do NOT mock date-fns here - we want real formatting behavior
 // We do NOT mock dateUtils here - we want real date display logic
@@ -28,7 +28,8 @@ jest.mock('../../../src/utils/helpers', () => ({
 	shouldUseRecurringTaskUI: jest.fn((task) => !!task.recurrence),
 	getRecurringTaskCompletionText: jest.fn(() => 'Not completed for this date'),
 	getRecurrenceDisplayText: jest.fn((recurrence) => 'Daily'),
-	filterEmptyProjects: jest.fn((projects) => projects?.filter((p: string) => p && p.trim()) || [])
+	filterEmptyProjects: jest.fn((projects) => projects?.filter((p: string) => p && p.trim()) || []),
+	sanitizeForCssClass: jest.fn((value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "-"))
 }));
 
 jest.mock('../../../src/components/TaskContextMenu', () => ({
@@ -43,7 +44,7 @@ jest.mock('../../../src/utils/propertyMapping', () => ({
 	isPropertyForField: jest.fn((propertyId, field) => propertyId === field)
 }));
 
-describe.skip('TaskCard Year Display (#1431)', () => {
+describe('TaskCard Year Display (#1431)', () => {
 	let mockPlugin: any;
 	let mockApp: any;
 	let container: HTMLElement;
@@ -103,6 +104,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 				getNextStatus: jest.fn(() => 'done')
 			},
 			priorityManager: {
+        getAllPriorities: jest.fn(() => [{ value: "low", label: "Low", color: "#666666", weight: 1 }, { value: "high", label: "High", color: "#ff0000", weight: 2 }]),
 				getPriorityConfig: jest.fn((priority) => ({
 					value: priority,
 					label: priority,
@@ -133,6 +135,9 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			projectSubtasksService: {
 				isTaskUsedAsProject: jest.fn().mockResolvedValue(false),
 				isTaskUsedAsProjectSync: jest.fn().mockReturnValue(false)
+			},
+			i18n: {
+				translate: mockObserveTranslation()
 			},
 			settings: {
 				singleClickAction: 'edit',
@@ -182,7 +187,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show "Feb 27" without year for current year dates
-			expect(metadataText).toContain('Due:');
+			expect(card.querySelector('[aria-label^="Due:"]')).not.toBeNull();
 			expect(metadataText).toContain('Feb 27');
 			// Should NOT contain the year for current year
 			expect(metadataText).not.toMatch(/Feb 27.*2025/);
@@ -200,7 +205,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show "Feb 27, 2027" with year for future dates
-			expect(metadataText).toContain('Due:');
+			expect(card.querySelector('[aria-label^="Due:"]')).not.toBeNull();
 			expect(metadataText).toMatch(/Feb 27.*2027/);
 		});
 
@@ -216,7 +221,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show "Feb 27, 2024" with year for past dates
-			expect(metadataText).toContain('Due:');
+			expect(card.querySelector('[aria-label^="Due:"]')).not.toBeNull();
 			expect(metadataText).toMatch(/Feb 27.*2024/);
 		});
 
@@ -232,7 +237,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show date with year and time
-			expect(metadataText).toContain('Due:');
+			expect(card.querySelector('[aria-label^="Due:"]')).not.toBeNull();
 			expect(metadataText).toMatch(/Feb 27.*2027/);
 			expect(metadataText).toContain('14:30');
 		});
@@ -251,7 +256,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show "Mar 15" without year for current year dates
-			expect(metadataText).toContain('Scheduled:');
+			expect(card.querySelector('[aria-label^="Scheduled:"]')).not.toBeNull();
 			expect(metadataText).toContain('Mar 15');
 			// Should NOT contain the year for current year
 			expect(metadataText).not.toMatch(/Mar 15.*2025/);
@@ -269,7 +274,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show "Mar 15, 2026" with year for future dates
-			expect(metadataText).toContain('Scheduled:');
+			expect(card.querySelector('[aria-label^="Scheduled:"]')).not.toBeNull();
 			expect(metadataText).toMatch(/Mar 15.*2026/);
 		});
 
@@ -285,7 +290,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show "Mar 15, 2024" with year for past dates
-			expect(metadataText).toContain('Scheduled:');
+			expect(card.querySelector('[aria-label^="Scheduled:"]')).not.toBeNull();
 			expect(metadataText).toMatch(/Mar 15.*2024/);
 		});
 
@@ -301,7 +306,7 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Should show date with year and time
-			expect(metadataText).toContain('Scheduled:');
+			expect(card.querySelector('[aria-label^="Scheduled:"]')).not.toBeNull();
 			expect(metadataText).toMatch(/Mar 15.*2026/);
 			expect(metadataText).toContain('09:00');
 		});
@@ -320,9 +325,9 @@ describe.skip('TaskCard Year Display (#1431)', () => {
 			const metadataText = card.querySelector('.task-card__metadata')?.textContent || '';
 
 			// Due date should show year (future)
-			expect(metadataText).toMatch(/Due:.*Jun 1.*2027/);
+			expect(metadataText).toMatch(/Jun 1.*2027/);
 			// Scheduled date should NOT show year (current)
-			expect(metadataText).toContain('Scheduled:');
+			expect(card.querySelector('[aria-label^="Scheduled:"]')).not.toBeNull();
 			expect(metadataText).toContain('May 15');
 			expect(metadataText).not.toMatch(/May 15.*2025/);
 		});

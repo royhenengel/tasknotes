@@ -7,8 +7,9 @@
  * @see https://github.com/callumalpass/tasknotes/issues/898
  */
 
-import { Platform } from '../../__mocks__/obsidian';
+import { Platform } from '../../helpers/obsidian-runtime';
 import { DEFAULT_SETTINGS } from '../../../src/settings/defaults';
+import { isCalendarIntegrationDisabledOnMobile } from '../../../src/utils/calendarIntegration';
 
 // Store original Platform values to restore after tests
 const originalIsMobile = Platform.isMobile;
@@ -22,12 +23,11 @@ describe('Issue #898: Disable calendar integration on mobile', () => {
   });
 
   describe('Settings schema', () => {
-    it.skip('should have a disableCalendarOnMobile setting defined (reproduces issue #898)', () => {
-      // This test will fail until the setting is added to the defaults
+    it('has a disableCalendarOnMobile setting defined', () => {
       expect(DEFAULT_SETTINGS).toHaveProperty('disableCalendarOnMobile');
     });
 
-    it.skip('should default disableCalendarOnMobile to false (reproduces issue #898)', () => {
+    it('defaults disableCalendarOnMobile to false', () => {
       // Default should be false so existing users are not affected
       expect(DEFAULT_SETTINGS.disableCalendarOnMobile).toBe(false);
     });
@@ -42,19 +42,9 @@ describe('Issue #898: Disable calendar integration on mobile', () => {
       const settings = {
         ...DEFAULT_SETTINGS,
         disableCalendarOnMobile: true,
-        enableGoogleCalendar: true,
-        enableMicrosoftCalendar: true,
       };
 
-      // Helper function that mirrors the logic that should be in main.ts
-      const shouldInitializeCalendars = (isMobile: boolean, disableOnMobile: boolean): boolean => {
-        if (isMobile && disableOnMobile) {
-          return false;
-        }
-        return true;
-      };
-
-      const result = shouldInitializeCalendars(Platform.isMobile, settings.disableCalendarOnMobile);
+      const result = !isCalendarIntegrationDisabledOnMobile(settings, Platform.isMobile);
 
       expect(result).toBe(false);
     });
@@ -67,18 +57,9 @@ describe('Issue #898: Disable calendar integration on mobile', () => {
       const settings = {
         ...DEFAULT_SETTINGS,
         disableCalendarOnMobile: false,
-        enableGoogleCalendar: true,
-        enableMicrosoftCalendar: true,
       };
 
-      const shouldInitializeCalendars = (isMobile: boolean, disableOnMobile: boolean): boolean => {
-        if (isMobile && disableOnMobile) {
-          return false;
-        }
-        return true;
-      };
-
-      const result = shouldInitializeCalendars(Platform.isMobile, settings.disableCalendarOnMobile);
+      const result = !isCalendarIntegrationDisabledOnMobile(settings, Platform.isMobile);
 
       expect(result).toBe(true);
     });
@@ -91,18 +72,9 @@ describe('Issue #898: Disable calendar integration on mobile', () => {
       const settings = {
         ...DEFAULT_SETTINGS,
         disableCalendarOnMobile: true, // Should be ignored on desktop
-        enableGoogleCalendar: true,
-        enableMicrosoftCalendar: true,
       };
 
-      const shouldInitializeCalendars = (isMobile: boolean, disableOnMobile: boolean): boolean => {
-        if (isMobile && disableOnMobile) {
-          return false;
-        }
-        return true;
-      };
-
-      const result = shouldInitializeCalendars(Platform.isMobile, settings.disableCalendarOnMobile);
+      const result = !isCalendarIntegrationDisabledOnMobile(settings, Platform.isMobile);
 
       expect(result).toBe(true);
     });
@@ -119,14 +91,7 @@ describe('Issue #898: Disable calendar integration on mobile', () => {
       };
 
       // ICS subscriptions are part of calendar integration and should also be skipped
-      const shouldInitializeIcsService = (isMobile: boolean, disableOnMobile: boolean): boolean => {
-        if (isMobile && disableOnMobile) {
-          return false;
-        }
-        return true;
-      };
-
-      const result = shouldInitializeIcsService(Platform.isMobile, settings.disableCalendarOnMobile);
+      const result = !isCalendarIntegrationDisabledOnMobile(settings, Platform.isMobile);
 
       expect(result).toBe(false);
     });
@@ -136,42 +101,21 @@ describe('Issue #898: Disable calendar integration on mobile', () => {
     /**
      * The user's use case involves syncing settings between desktop and mobile.
      * The disableCalendarOnMobile setting should be respected on mobile even when
-     * calendar settings (enableGoogleCalendar, enableMicrosoftCalendar) are synced
-     * from desktop where they are enabled.
+     * calendar selections are synced from desktop where they are enabled.
      */
-    it('should respect disableCalendarOnMobile even when enableGoogleCalendar is synced as true', () => {
+    it('should respect disableCalendarOnMobile even when calendar selections are synced', () => {
       Platform.isMobile = true;
       Platform.isDesktop = false;
 
       // This simulates settings synced from desktop
       const syncedSettings = {
         ...DEFAULT_SETTINGS,
-        enableGoogleCalendar: true, // Synced from desktop where it's enabled
-        enableMicrosoftCalendar: true, // Synced from desktop where it's enabled
         enabledGoogleCalendars: ['calendar1@google.com', 'calendar2@google.com'],
         enabledMicrosoftCalendars: ['calendar1@outlook.com'],
         disableCalendarOnMobile: true, // User specifically set this to prevent mobile loading issues
       };
 
-      const shouldInitializeCalendars = (
-        isMobile: boolean,
-        disableOnMobile: boolean,
-        googleEnabled: boolean,
-        microsoftEnabled: boolean
-      ): boolean => {
-        // Mobile-specific disable takes precedence over individual calendar enable settings
-        if (isMobile && disableOnMobile) {
-          return false;
-        }
-        return googleEnabled || microsoftEnabled;
-      };
-
-      const result = shouldInitializeCalendars(
-        Platform.isMobile,
-        syncedSettings.disableCalendarOnMobile,
-        syncedSettings.enableGoogleCalendar,
-        syncedSettings.enableMicrosoftCalendar
-      );
+      const result = !isCalendarIntegrationDisabledOnMobile(syncedSettings, Platform.isMobile);
 
       expect(result).toBe(false);
     });

@@ -1,6 +1,6 @@
+import { formatUIDate } from "../i18n/formatters";
 import {
 	format,
-	parseISO,
 	isSameDay,
 	isBefore,
 	isValid,
@@ -14,20 +14,23 @@ import {
 	endOfMonth,
 	startOfYear,
 	endOfYear,
+	type Day,
 	// subDays, subWeeks, subMonths, subYears - removed unused imports
 } from "date-fns";
+import { createVaultDate, getConfiguredVaultTimeZone, parseVaultISO, vaultDate, vaultDay } from "./vaultTime";
+import { createTaskNotesLogger } from "./tasknotesLogger";
 
-/**
- * Smart date parsing that detects timezone info and handles appropriately
- * Supports various date formats including space-separated datetime and ISO week formats
- *
- * @deprecated Use parseDateToUTC for internal logic or parseDateToLocal for UI
- * This function will be renamed to parseDateToLocal to make its behavior explicit.
- */
-export function parseDate(dateString: string): Date {
+const tasknotesLogger = createTaskNotesLogger({ tag: "Utils/DateUtils" });
+
+function parseDateToLocalInternal(dateString: string): Date {
 	if (!dateString) {
 		const error = new Error("Date string cannot be empty");
-		console.error("Date parsing error:", { dateString, error: error.message });
+		tasknotesLogger.error("Date parsing error:", {
+			category: "validation",
+			operation: "date-parsing",
+			details: { dateString },
+			error: error.message,
+		});
 		throw error;
 	}
 
@@ -42,15 +45,16 @@ export function parseDate(dateString: string): Date {
 		if (dateWithDayNameMatch) {
 			// Extract just the date part and continue with normal parsing
 			const dateOnly = dateWithDayNameMatch[1];
-			return parseDate(dateOnly);
+			return parseDateToLocalInternal(dateOnly);
 		}
 
 		// Handle incomplete time format (e.g., "T00:00" without date)
 		if (trimmed.startsWith("T") && /^T\d{2}:\d{2}(:\d{2})?/.test(trimmed)) {
 			const error = new Error(`Invalid date format - time without date: ${dateString}`);
-			console.warn("Date parsing error - incomplete time format:", {
-				original: dateString,
-				trimmed,
+			tasknotesLogger.warn("Date parsing error - incomplete time format:", {
+				category: "validation",
+				operation: "date-parsing-incomplete-time-format",
+				details: { original: dateString, trimmed },
 				error: error.message,
 			});
 			throw error;
@@ -64,12 +68,10 @@ export function parseDate(dateString: string): Date {
 
 			if (isNaN(yearNum) || isNaN(weekNum)) {
 				const error = new Error(`Invalid numeric values in ISO week format: ${dateString}`);
-				console.warn("Date parsing error - invalid ISO week numbers:", {
-					original: dateString,
-					year,
-					week,
-					yearNum,
-					weekNum,
+				tasknotesLogger.warn("Date parsing error - invalid ISO week numbers:", {
+					category: "validation",
+					operation: "date-parsing-invalid-iso-week-numbers",
+					details: { original: dateString, year, week, yearNum, weekNum },
 				});
 				throw error;
 			}
@@ -78,9 +80,10 @@ export function parseDate(dateString: string): Date {
 				const error = new Error(
 					`Invalid week number in ISO week format: ${dateString} (week must be 1-53)`
 				);
-				console.warn("Date parsing error - week number out of range:", {
-					original: dateString,
-					weekNum,
+				tasknotesLogger.warn("Date parsing error - week number out of range:", {
+					category: "validation",
+					operation: "date-parsing-week-number-out-of-range",
+					details: { original: dateString, weekNum },
 					error: error.message,
 				});
 				throw error;
@@ -88,24 +91,28 @@ export function parseDate(dateString: string): Date {
 
 			// Calculate the date of the first day of the specified week
 			// ISO week starts on Monday
-			const jan4 = new Date(yearNum, 0, 4); // January 4th is always in week 1
+			const jan4 = createVaultDate(yearNum, 0, 4); // January 4th is always in week 1
 			const jan4Day = jan4.getDay(); // 0 = Sunday, 1 = Monday, etc.
-			const mondayOfWeek1 = new Date(jan4);
+			const mondayOfWeek1 = vaultDate(jan4);
 			mondayOfWeek1.setDate(jan4.getDate() - (jan4Day === 0 ? 6 : jan4Day - 1));
 
-			const targetWeekMonday = new Date(mondayOfWeek1);
+			const targetWeekMonday = vaultDate(mondayOfWeek1);
 			targetWeekMonday.setDate(mondayOfWeek1.getDate() + (weekNum - 1) * 7);
 
 			if (!isValid(targetWeekMonday)) {
 				const error = new Error(
 					`Failed to calculate date from ISO week format: ${dateString}`
 				);
-				console.error("Date parsing error - ISO week calculation failed:", {
-					original: dateString,
-					yearNum,
-					weekNum,
-					jan4: jan4.toISOString(),
-					targetWeekMonday: targetWeekMonday.toString(),
+				tasknotesLogger.error("Date parsing error - ISO week calculation failed:", {
+					category: "validation",
+					operation: "date-parsing-iso-week-calculation",
+					details: {
+						original: dateString,
+						yearNum,
+						weekNum,
+						jan4: jan4.toISOString(),
+						targetWeekMonday: targetWeekMonday.toString(),
+					},
 				});
 				throw error;
 			}
@@ -118,13 +125,14 @@ export function parseDate(dateString: string): Date {
 		if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?/.test(trimmed)) {
 			// Convert space to 'T' to make it ISO format
 			const isoFormat = trimmed.replace(" ", "T");
-			const parsed = parseISO(isoFormat);
+			const parsed = parseVaultISO(isoFormat);
 
 			if (!isValid(parsed)) {
 				const error = new Error(`Invalid space-separated datetime: ${dateString}`);
-				console.warn("Date parsing error - space-separated datetime invalid:", {
-					original: dateString,
-					converted: isoFormat,
+				tasknotesLogger.warn("Date parsing error - space-separated datetime invalid:", {
+					category: "validation",
+					operation: "date-parsing-space-separated-datetime-invalid",
+					details: { original: dateString, converted: isoFormat },
 					error: error.message,
 				});
 				throw error;
@@ -137,12 +145,13 @@ export function parseDate(dateString: string): Date {
 		// Check if the string contains timezone information (original logic)
 		if (trimmed.includes("T") || trimmed.includes("Z") || trimmed.match(/[+-]\d{2}:\d{2}$/)) {
 			// Has timezone info - parse as-is to preserve timezone
-			const parsed = parseISO(trimmed);
+			const parsed = parseVaultISO(trimmed);
 			if (!isValid(parsed)) {
 				const error = new Error(`Invalid timezone-aware date: ${dateString}`);
-				console.warn("Date parsing error - timezone-aware format invalid:", {
-					original: dateString,
-					trimmed,
+				tasknotesLogger.warn("Date parsing error - timezone-aware format invalid:", {
+					category: "validation",
+					operation: "date-parsing-timezone-aware-format-invalid",
+					details: { original: dateString, trimmed },
 					error: error.message,
 				});
 				throw error;
@@ -158,17 +167,17 @@ export function parseDate(dateString: string): Date {
 				const error = new Error(
 					`Invalid date-only string: ${dateString} (expected format: yyyy-MM-dd)`
 				);
-				console.warn("Date parsing error - date-only format invalid:", {
-					original: dateString,
-					trimmed,
-					expectedFormat: "yyyy-MM-dd",
+				tasknotesLogger.warn("Date parsing error - date-only format invalid:", {
+					category: "validation",
+					operation: "date-parsing-date-only-format-invalid",
+					details: { original: dateString, trimmed, expectedFormat: "yyyy-MM-dd" },
 					error: error.message,
 				});
 				throw error;
 			}
 
 			const [, year, month, day] = dateMatch;
-			const parsed = new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
+			const parsed = createVaultDate(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
 
 			if (
 				!isValid(parsed) ||
@@ -177,11 +186,10 @@ export function parseDate(dateString: string): Date {
 				parsed.getDate() !== parseInt(day, 10)
 			) {
 				const error = new Error(`Invalid date values: ${dateString}`);
-				console.warn("Date parsing error - invalid date values:", {
-					original: dateString,
-					year,
-					month,
-					day,
+				tasknotesLogger.warn("Date parsing error - invalid date values:", {
+					category: "validation",
+					operation: "date-parsing-invalid-date-values",
+					details: { original: dateString, year, month, day },
 					error: error.message,
 				});
 				throw error;
@@ -200,11 +208,15 @@ export function parseDate(dateString: string): Date {
 		const wrappedError = new Error(
 			`Unexpected error parsing date "${dateString}": ${error instanceof Error ? error.message : String(error)}`
 		);
-		console.error("Unexpected date parsing error:", {
-			original: dateString,
-			trimmed,
+		tasknotesLogger.error("Unexpected date parsing error:", {
+			category: "validation",
+			operation: "unexpected-date-parsing",
+			details: {
+				original: dateString,
+				trimmed,
+				stack: error instanceof Error ? error.stack : undefined,
+			},
 			error: error instanceof Error ? error.message : String(error),
-			stack: error instanceof Error ? error.stack : undefined,
 		});
 		throw wrappedError;
 	}
@@ -224,7 +236,12 @@ export function parseDate(dateString: string): Date {
 export function parseDateToUTC(dateString: string): Date {
 	if (!dateString) {
 		const error = new Error("Date string cannot be empty");
-		console.error("Date parsing error:", { dateString, error: error.message });
+		tasknotesLogger.error("Date parsing error:", {
+			category: "validation",
+			operation: "date-parsing",
+			details: { dateString },
+			error: error.message,
+		});
 		throw error;
 	}
 
@@ -277,14 +294,18 @@ export function parseDateToUTC(dateString: string): Date {
 		// For datetime strings, ISO week format, or any other format,
 		// delegate to parseDateToLocal to handle the complexity
 		// This maintains backward compatibility for complex formats
-		return parseDateToLocal(trimmed);
+		return parseDateToLocalInternal(trimmed);
 	} catch (error) {
 		const wrappedError = new Error(`Failed to parse date to UTC: ${trimmed}`);
-		console.error("Date parsing error:", {
-			dateString,
-			trimmed,
+		tasknotesLogger.error("Date parsing error:", {
+			category: "validation",
+			operation: "date-parsing",
+			details: {
+				dateString,
+				trimmed,
+				stack: error instanceof Error ? error.stack : undefined,
+			},
 			error: error instanceof Error ? error.message : String(error),
-			stack: error instanceof Error ? error.stack : undefined,
 		});
 		throw wrappedError;
 	}
@@ -298,7 +319,19 @@ export function parseDateToUTC(dateString: string): Date {
  * Use this for UI display and user-facing date operations.
  * For internal logic, prefer parseDateToUTC.
  */
-export const parseDateToLocal = parseDate;
+export function parseDateToLocal(dateString: string): Date {
+	return parseDateToLocalInternal(dateString);
+}
+
+/**
+ * Smart date parsing that detects timezone info and handles appropriately
+ * Supports various date formats including space-separated datetime and ISO week formats
+ *
+ * @deprecated Use parseDateToUTC for internal logic or parseDateToLocal for UI.
+ */
+export function parseDate(dateString: string): Date {
+	return parseDateToLocalInternal(dateString);
+}
 
 /**
  * Safe date comparison that handles mixed timezone contexts
@@ -315,7 +348,12 @@ export function isSameDateSafe(date1: string, date2: string): boolean {
 		const d2 = parseDateToUTC(date2Part);
 		return d1.getTime() === d2.getTime();
 	} catch (error) {
-		console.error("Error comparing dates:", { date1, date2, error });
+		tasknotesLogger.error("Error comparing dates:", {
+			category: "validation",
+			operation: "comparing-dates",
+			details: { date1, date2 },
+			error: error,
+		});
 		return false;
 	}
 }
@@ -333,7 +371,12 @@ export function isBeforeDateSafe(date1: string, date2: string): boolean {
 		const d2 = parseDateToUTC(date2Part);
 		return d1.getTime() < d2.getTime();
 	} catch (error) {
-		console.error("Error comparing dates for before:", { date1, date2, error });
+		tasknotesLogger.error("Error comparing dates for before:", {
+			category: "validation",
+			operation: "comparing-dates",
+			details: { date1, date2 },
+			error: error,
+		});
 		return false;
 	}
 }
@@ -342,7 +385,7 @@ export function isBeforeDateSafe(date1: string, date2: string): boolean {
  * Get today in appropriate format for comparison
  */
 export function getTodayString(): string {
-	return format(new Date(), "yyyy-MM-dd");
+	return vaultDay();
 }
 
 /**
@@ -350,8 +393,8 @@ export function getTodayString(): string {
  * This represents "today" from the user's perspective.
  */
 export function getTodayLocal(): Date {
-	const now = new Date();
-	return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+	const now = vaultDate();
+	return createVaultDate(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
 /**
@@ -370,7 +413,7 @@ export function parseDateAsLocal(dateString: string): Date {
 	const dateMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
 	if (dateMatch) {
 		const [, year, month, day] = dateMatch;
-		const parsed = new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
+		const parsed = createVaultDate(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10));
 
 		if (
 			!isValid(parsed) ||
@@ -384,8 +427,8 @@ export function parseDateAsLocal(dateString: string): Date {
 		return parsed;
 	}
 
-	// For datetime strings, use the existing parseDate logic
-	return parseDate(dateString);
+	// For datetime strings, use the shared local-date parser
+	return parseDateToLocalInternal(dateString);
 }
 
 /**
@@ -418,7 +461,12 @@ export function normalizeDateString(dateString: string): string {
 		}
 		return dateString;
 	} catch (error) {
-		console.error("Error normalizing date string:", { dateString, error });
+		tasknotesLogger.error("Error normalizing date string:", {
+			category: "validation",
+			operation: "normalizing-date-string",
+			details: { dateString },
+			error: error,
+		});
 		return dateString; // Return original if parsing fails
 	}
 }
@@ -461,9 +509,9 @@ export function validateDateInput(dateValue: string): boolean {
 	}
 
 	try {
-		parseDate(dateValue);
+		parseDateToLocalInternal(dateValue);
 		return true;
-	} catch (error) {
+	} catch {
 		return false;
 	}
 }
@@ -473,11 +521,18 @@ export function validateDateInput(dateValue: string): boolean {
  */
 export function addDaysToDateString(dateString: string, days: number): string {
 	try {
-		const parsed = parseDate(dateString);
+		const parsed = parseDateToLocalInternal(dateString);
+		const floatingTime = storedFloatingTime(dateString);
+		if (floatingTime) return `${addDaysToDateString(dateString.trim().slice(0, 10), days)}T${floatingTime}`;
 		const result = addDaysFns(parsed, days);
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error adding days to date string:", { dateString, days, error });
+		tasknotesLogger.error("Error adding days to date string:", {
+			category: "validation",
+			operation: "adding-days-date-string",
+			details: { dateString, days },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -487,11 +542,16 @@ export function addDaysToDateString(dateString: string, days: number): string {
  */
 export function addWeeksToDateString(dateString: string, weeks: number): string {
 	try {
-		const parsed = parseDate(dateString);
+		const parsed = parseDateToLocalInternal(dateString);
 		const result = addWeeks(parsed, weeks);
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error adding weeks to date string:", { dateString, weeks, error });
+		tasknotesLogger.error("Error adding weeks to date string:", {
+			category: "validation",
+			operation: "adding-weeks-date-string",
+			details: { dateString, weeks },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -501,11 +561,16 @@ export function addWeeksToDateString(dateString: string, weeks: number): string 
  */
 export function addMonthsToDateString(dateString: string, months: number): string {
 	try {
-		const parsed = parseDate(dateString);
+		const parsed = parseDateToLocalInternal(dateString);
 		const result = addMonths(parsed, months);
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error adding months to date string:", { dateString, months, error });
+		tasknotesLogger.error("Error adding months to date string:", {
+			category: "validation",
+			operation: "adding-months-date-string",
+			details: { dateString, months },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -515,11 +580,16 @@ export function addMonthsToDateString(dateString: string, months: number): strin
  */
 export function addYearsToDateString(dateString: string, years: number): string {
 	try {
-		const parsed = parseDate(dateString);
+		const parsed = parseDateToLocalInternal(dateString);
 		const result = addYears(parsed, years);
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error adding years to date string:", { dateString, years, error });
+		tasknotesLogger.error("Error adding years to date string:", {
+			category: "validation",
+			operation: "adding-years-date-string",
+			details: { dateString, years },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -529,12 +599,25 @@ export function addYearsToDateString(dateString: string, years: number): string 
  */
 export function getStartOfWeekString(weekStartsOn: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 1): string {
 	try {
-		const result = startOfWeek(new Date(), { weekStartsOn });
+		const result = startOfWeek(vaultDate(), { weekStartsOn });
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error getting start of week:", { error });
+		tasknotesLogger.error("Error getting start of week:", {
+			category: "validation",
+			operation: "getting-start-of-week",
+			error: error,
+		});
 		throw error;
 	}
+}
+
+/** Find the first local calendar day of the following week. */
+export function getFirstDayOfNextWeek(date: Date, weekStartsOn: Day = 1): Date {
+	const firstDay = Number.isInteger(weekStartsOn) && weekStartsOn >= 0 && weekStartsOn <= 6
+		? weekStartsOn
+		: 1;
+	const daysUntilNextWeek = (firstDay - date.getDay() + 7) % 7 || 7;
+	return addDaysFns(date, daysUntilNextWeek);
 }
 
 /**
@@ -542,10 +625,14 @@ export function getStartOfWeekString(weekStartsOn: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 1
  */
 export function getEndOfWeekString(weekStartsOn: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 1): string {
 	try {
-		const result = endOfWeek(new Date(), { weekStartsOn });
+		const result = endOfWeek(vaultDate(), { weekStartsOn });
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error getting end of week:", { error });
+		tasknotesLogger.error("Error getting end of week:", {
+			category: "validation",
+			operation: "getting-end-of-week",
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -555,10 +642,14 @@ export function getEndOfWeekString(weekStartsOn: 0 | 1 | 2 | 3 | 4 | 5 | 6 = 1):
  */
 export function getStartOfMonthString(): string {
 	try {
-		const result = startOfMonth(new Date());
+		const result = startOfMonth(vaultDate());
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error getting start of month:", { error });
+		tasknotesLogger.error("Error getting start of month:", {
+			category: "validation",
+			operation: "getting-start-of-month",
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -568,10 +659,14 @@ export function getStartOfMonthString(): string {
  */
 export function getEndOfMonthString(): string {
 	try {
-		const result = endOfMonth(new Date());
+		const result = endOfMonth(vaultDate());
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error getting end of month:", { error });
+		tasknotesLogger.error("Error getting end of month:", {
+			category: "validation",
+			operation: "getting-end-of-month",
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -581,10 +676,14 @@ export function getEndOfMonthString(): string {
  */
 export function getStartOfYearString(): string {
 	try {
-		const result = startOfYear(new Date());
+		const result = startOfYear(vaultDate());
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error getting start of year:", { error });
+		tasknotesLogger.error("Error getting start of year:", {
+			category: "validation",
+			operation: "getting-start-of-year",
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -594,10 +693,14 @@ export function getStartOfYearString(): string {
  */
 export function getEndOfYearString(): string {
 	try {
-		const result = endOfYear(new Date());
+		const result = endOfYear(vaultDate());
 		return format(result, "yyyy-MM-dd");
 	} catch (error) {
-		console.error("Error getting end of year:", { error });
+		tasknotesLogger.error("Error getting end of year:", {
+			category: "validation",
+			operation: "getting-end-of-year",
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -611,7 +714,12 @@ export function startOfDayForDateString(dateString: string): Date {
 		const parsed = parseDateToUTC(dateString);
 		return parsed; // parseDateToUTC already returns midnight UTC for date-only strings
 	} catch (error) {
-		console.error("Error getting start of day for date string:", { dateString, error });
+		tasknotesLogger.error("Error getting start of day for date string:", {
+			category: "validation",
+			operation: "getting-start-of-day-date-string",
+			details: { dateString },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -626,7 +734,12 @@ export function isToday(dateString: string): boolean {
 		const today = getTodayLocal();
 		return isSameDay(date, today);
 	} catch (error) {
-		console.error("Error checking if date is today:", { dateString, error });
+		tasknotesLogger.error("Error checking if date is today:", {
+			category: "validation",
+			operation: "checking-if-date-today",
+			details: { dateString },
+			error: error,
+		});
 		return false;
 	}
 }
@@ -638,15 +751,49 @@ export function isPastDate(dateString: string): boolean {
 	return isBeforeDateSafe(dateString, getTodayString());
 }
 
-/**
- * Format a date string for user display
- */
-export function formatDateForDisplay(dateString: string, formatString = "MMM d, yyyy"): string {
+/** The display preferences needed by date labels, independent of plugin state. */
+export interface DateDisplaySettings {
+	dateDisplayFormat?: "default" | "iso";
+	calendarViewSettings?: { timeFormat?: "12" | "24" };
+}
+
+/** Display-only policy. Never use for storage, filenames, or date arithmetic. */
+export function getDateDisplayPattern(
+	preference: DateDisplaySettings["dateDisplayFormat"],
+	fallback = "MMM d, yyyy"
+): string {
+	return preference === "iso" && fallback.trim() !== "" ? "yyyy-MM-dd" : fallback;
+}
+
+/** Format a local calendar date, optionally including the user's preferred clock format. */
+export function formatDateLabel(
+	date: Date,
+	settings: DateDisplaySettings,
+	fallback = "MMM d, yyyy",
+	includeTime = false
+): string {
+	if (!isValid(date)) return String(date);
+	const datePattern = getDateDisplayPattern(settings.dateDisplayFormat, fallback);
+	const timePattern = settings.calendarViewSettings?.timeFormat === "12" ? "h:mm a" : "HH:mm";
+	return formatUIDate(date, includeTime ? `${datePattern} ${timePattern}` : datePattern);
+}
+
+/** Format a date string for user display. */
+export function formatDateForDisplay(
+	dateString: string,
+	formatString = "MMM d, yyyy",
+	dateDisplayFormat?: DateDisplaySettings["dateDisplayFormat"]
+): string {
 	try {
-		const parsed = parseDate(dateString);
-		return format(parsed, formatString);
+		const parsed = parseDateToLocalInternal(dateString);
+		return formatUIDate(parsed, getDateDisplayPattern(dateDisplayFormat, formatString));
 	} catch (error) {
-		console.error("Error formatting date for display:", { dateString, error });
+		tasknotesLogger.error("Error formatting date for display:", {
+			category: "validation",
+			operation: "formatting-date-display",
+			details: { dateString },
+			error: error,
+		});
 		return dateString; // Return original if formatting fails
 	}
 }
@@ -679,13 +826,7 @@ export function getCurrentTimestamp(): string {
  * Get current date in YYYY-MM-DD format for completion dates
  */
 export function getCurrentDateString(): string {
-	// For user actions (task completion), use local date extraction
-	// This ensures completion is recorded as user's local calendar day
-	const now = new Date();
-	const year = now.getFullYear();
-	const month = String(now.getMonth() + 1).padStart(2, "0");
-	const day = String(now.getDate()).padStart(2, "0");
-	return `${year}-${month}-${day}`;
+	return vaultDay();
 }
 
 /**
@@ -698,13 +839,18 @@ export function parseTimestamp(timestampString: string): Date {
 		}
 
 		// Always use parseISO for timestamps as they should be in ISO format
-		const parsed = parseISO(timestampString);
+		const parsed = parseVaultISO(timestampString);
 		if (!isValid(parsed)) {
 			throw new Error(`Invalid timestamp: ${timestampString}`);
 		}
 		return parsed;
 	} catch (error) {
-		console.error("Error parsing timestamp:", { timestampString, error });
+		tasknotesLogger.error("Error parsing timestamp:", {
+			category: "validation",
+			operation: "parsing-timestamp",
+			details: { timestampString },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -718,7 +864,8 @@ export function parseTimestamp(timestampString: string): Date {
 export function formatTimestampForDisplay(
 	timestampString: string,
 	formatString?: string,
-	timeFormat: "12" | "24" = "24"
+	timeFormat: "12" | "24" = "24",
+	dateDisplayFormat?: DateDisplaySettings["dateDisplayFormat"]
 ): string {
 	if (!timestampString) {
 		return timestampString;
@@ -729,12 +876,17 @@ export function formatTimestampForDisplay(
 		if (isValid(parsed)) {
 			// Use custom format if provided, otherwise use time format preference
 			const finalFormat =
-				formatString || (timeFormat === "12" ? "MMM d, yyyy h:mm a" : "MMM d, yyyy HH:mm");
-			return format(parsed, finalFormat);
+				formatString || `${getDateDisplayPattern(dateDisplayFormat)} ${timeFormat === "12" ? "h:mm a" : "HH:mm"}`;
+			return formatUIDate(parsed, finalFormat);
 		}
 		return timestampString;
 	} catch (error) {
-		console.error("Error formatting timestamp for display:", { timestampString, error });
+		tasknotesLogger.error("Error formatting timestamp for display:", {
+			category: "validation",
+			operation: "formatting-timestamp-display",
+			details: { timestampString },
+			error: error,
+		});
 		return timestampString; // Return original if formatting fails
 	}
 }
@@ -748,7 +900,7 @@ export function formatTimestampForDisplay(
  */
 export function hasTimeComponent(dateString: string): boolean {
 	if (!dateString) return false;
-	// Check for 'T' followed by time pattern (HH:mm or HH:mm:ss)
+	// Stored ISO date-times use T; a space-separated display label is not an ISO time.
 	return /T\d{2}:\d{2}/.test(dateString);
 }
 
@@ -764,6 +916,10 @@ export function getDatePart(dateString: string): string {
 			return dateString;
 		}
 
+		if (getConfiguredVaultTimeZone() && /[T ]\d{2}:\d{2}/.test(dateString)) {
+			return vaultDay(parseDateToLocalInternal(dateString));
+		}
+
 		// For datetime strings, extract just the date part
 		const tIndex = dateString.indexOf("T");
 		if (tIndex > -1) {
@@ -774,9 +930,20 @@ export function getDatePart(dateString: string): string {
 		const parsed = parseDateToUTC(dateString);
 		return formatDateForStorage(parsed);
 	} catch (error) {
-		console.error("Error extracting date part:", { dateString, error });
+		tasknotesLogger.error("Error extracting date part:", {
+			category: "validation",
+			operation: "extracting-date-part",
+			details: { dateString },
+			error: error,
+		});
 		return dateString;
 	}
+}
+
+/** Preserve the chosen clock fields when editing or moving a floating date. */
+function storedFloatingTime(value: string): string | undefined {
+	if (!getConfiguredVaultTimeZone()) return;
+	return /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(value.trim())?.[1];
 }
 
 /**
@@ -788,10 +955,15 @@ export function getTimePart(dateString: string): string | null {
 	}
 
 	try {
-		const parsed = parseDate(dateString);
-		return format(parsed, "HH:mm");
+		const parsed = parseDateToLocalInternal(dateString);
+		return storedFloatingTime(dateString) ?? format(parsed, "HH:mm");
 	} catch (error) {
-		console.error("Error extracting time part:", { dateString, error });
+		tasknotesLogger.error("Error extracting time part:", {
+			category: "validation",
+			operation: "extracting-time-part",
+			details: { dateString },
+			error: error,
+		});
 		return null;
 	}
 }
@@ -804,11 +976,15 @@ export function getTimePart(dateString: string): string | null {
  */
 export function formatTime(date: Date, timeFormat: "12" | "24" = "24"): string {
 	if (!isValid(date)) {
-		console.warn("Invalid date provided to formatTime:", date);
+		tasknotesLogger.warn("Invalid date provided to formatTime:", {
+			category: "validation",
+			operation: "invalid-date-provided-formattime",
+			details: { value: date },
+		});
 		return "";
 	}
 
-	return format(date, timeFormat === "12" ? "h:mm a" : "HH:mm");
+	return formatUIDate(date, timeFormat === "12" ? "h:mm a" : "HH:mm");
 }
 
 /**
@@ -817,13 +993,21 @@ export function formatTime(date: Date, timeFormat: "12" | "24" = "24"): string {
  * @param timeFormat - The user's time format preference ('12' or '24')
  * @returns Formatted date and time string
  */
-export function formatDateTime(date: Date, timeFormat: "12" | "24" = "24"): string {
+export function formatDateTime(
+	date: Date,
+	timeFormat: "12" | "24" = "24",
+	dateDisplayFormat?: DateDisplaySettings["dateDisplayFormat"]
+): string {
 	if (!isValid(date)) {
-		console.warn("Invalid date provided to formatDateTime:", date);
+		tasknotesLogger.warn("Invalid date provided to formatDateTime:", {
+			category: "validation",
+			operation: "invalid-date-provided-formatdatetime",
+			details: { value: date },
+		});
 		return "";
 	}
 
-	return format(date, timeFormat === "12" ? "MMM d, yyyy h:mm a" : "MMM d, yyyy HH:mm");
+	return formatUIDate(vaultDate(date), `${getDateDisplayPattern(dateDisplayFormat)} ${timeFormat === "12" ? "h:mm a" : "HH:mm"}`);
 }
 
 /**
@@ -841,7 +1025,12 @@ export function formatDateStringTime(dateString: string, timeFormat: "12" | "24"
 		const parsed = parseDateToLocal(dateString);
 		return formatTime(parsed, timeFormat);
 	} catch (error) {
-		console.error("Error formatting date string time:", { dateString, error });
+		tasknotesLogger.error("Error formatting date string time:", {
+			category: "validation",
+			operation: "formatting-date-string-time",
+			details: { dateString },
+			error: error,
+		});
 		return dateString;
 	}
 }
@@ -850,7 +1039,10 @@ export function formatDateStringTime(dateString: string, timeFormat: "12" | "24"
  * Helper function to create formatDateTimeForDisplay calls with user's time format preference
  * Use this in UI components that have access to the plugin instance
  */
-export function createTimeFormatHelper(userTimeFormat: "12" | "24") {
+export function createTimeFormatHelper(
+	userTimeFormat: "12" | "24",
+	dateDisplayFormat?: DateDisplaySettings["dateDisplayFormat"]
+) {
 	return {
 		formatDateTimeForDisplay: (
 			dateString: string,
@@ -859,11 +1051,11 @@ export function createTimeFormatHelper(userTimeFormat: "12" | "24") {
 				timeFormat?: string;
 				showTime?: boolean;
 			} = {}
-		) => formatDateTimeForDisplay(dateString, { ...options, userTimeFormat }),
+		) => formatDateTimeForDisplay(dateString, { ...options, userTimeFormat, dateDisplayFormat }),
 
 		formatTime: (date: Date) => formatTime(date, userTimeFormat),
 
-		formatDateTime: (date: Date) => formatDateTime(date, userTimeFormat),
+		formatDateTime: (date: Date) => formatDateTime(date, userTimeFormat, dateDisplayFormat),
 
 		formatDateStringTime: (dateString: string) =>
 			formatDateStringTime(dateString, userTimeFormat),
@@ -884,7 +1076,11 @@ export function combineDateAndTime(dateString: string, timeString: string): stri
 		if (dateOnlyMatch) {
 			// Validate time format (HH:mm)
 			if (!/^\d{2}:\d{2}$/.test(timeString)) {
-				console.warn("Invalid time format, expected HH:mm:", timeString);
+				tasknotesLogger.warn("Invalid time format, expected HH:mm:", {
+					category: "validation",
+					operation: "invalid-time-format-expected-hh-mm",
+					details: { value: timeString },
+				});
 				return dateString;
 			}
 			return `${dateOnlyMatch[1]}T${timeString}`;
@@ -895,19 +1091,32 @@ export function combineDateAndTime(dateString: string, timeString: string): stri
 
 		// Validate that we got a valid date part (YYYY-MM-DD format)
 		if (!datePart || !/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
-			console.warn("Invalid date part from dateString:", { dateString, datePart });
+			tasknotesLogger.warn("Invalid date part from dateString:", {
+				category: "validation",
+				operation: "invalid-date-part-datestring",
+				details: { dateString, datePart },
+			});
 			return dateString;
 		}
 
 		// Validate time format (HH:mm)
 		if (!/^\d{2}:\d{2}$/.test(timeString)) {
-			console.warn("Invalid time format, expected HH:mm:", timeString);
+			tasknotesLogger.warn("Invalid time format, expected HH:mm:", {
+				category: "validation",
+				operation: "invalid-time-format-expected-hh-mm",
+				details: { value: timeString },
+			});
 			return dateString;
 		}
 
 		return `${datePart}T${timeString}`;
 	} catch (error) {
-		console.error("Error combining date and time:", { dateString, timeString, error });
+		tasknotesLogger.error("Error combining date and time:", {
+			category: "validation",
+			operation: "combining-date-and-time",
+			details: { dateString, timeString },
+			error: error,
+		});
 		return dateString;
 	}
 }
@@ -919,6 +1128,7 @@ export function formatDateTimeForDisplay(
 	dateString: string,
 	options: {
 		dateFormat?: string;
+		dateDisplayFormat?: DateDisplaySettings["dateDisplayFormat"];
 		timeFormat?: string;
 		showTime?: boolean;
 		userTimeFormat?: "12" | "24"; // User's time format preference
@@ -927,36 +1137,44 @@ export function formatDateTimeForDisplay(
 	if (!dateString) return "";
 
 	const {
-		dateFormat = "MMM d, yyyy",
+		dateFormat: fallbackDateFormat = "MMM d, yyyy",
+		dateDisplayFormat,
 		timeFormat,
 		showTime = true,
 		userTimeFormat = "24",
 	} = options;
 
+	const dateFormat = getDateDisplayPattern(dateDisplayFormat, fallbackDateFormat);
+
 	// Use userTimeFormat if no specific timeFormat is provided
 	const finalTimeFormat = timeFormat || (userTimeFormat === "12" ? "h:mm a" : "HH:mm");
 
 	try {
-		const parsed = parseDate(dateString);
+		const parsed = parseDateToLocalInternal(dateString);
 		const hasTime = hasTimeComponent(dateString);
 
 		if (hasTime && showTime) {
 			// Handle empty dateFormat case (e.g., for "Today at" scenarios)
 			if (!dateFormat || dateFormat.trim() === "") {
-				return format(parsed, finalTimeFormat);
+				return formatUIDate(parsed, finalTimeFormat);
 			} else {
-				return format(parsed, `${dateFormat} ${finalTimeFormat}`);
+				return formatUIDate(parsed, `${dateFormat} ${finalTimeFormat}`);
 			}
 		} else {
 			// For date-only, return the dateFormat or fallback
 			if (!dateFormat || dateFormat.trim() === "") {
 				return ""; // Return empty for time-only requests when no time available
 			} else {
-				return format(parsed, dateFormat);
+				return formatUIDate(parsed, dateFormat);
 			}
 		}
 	} catch (error) {
-		console.error("Error formatting datetime for display:", { dateString, error });
+		tasknotesLogger.error("Error formatting datetime for display:", {
+			category: "validation",
+			operation: "formatting-datetime-display",
+			details: { dateString },
+			error: error,
+		});
 		return dateString;
 	}
 }
@@ -967,6 +1185,14 @@ export function formatDateTimeForDisplay(
  */
 export function isBeforeDateTimeAware(date1: string, date2: string): boolean {
 	try {
+		if (getConfiguredVaultTimeZone()) {
+			const timed1 = hasTimeComponent(date1);
+			const timed2 = hasTimeComponent(date2);
+			const endOfDay = (date: string) => parseDateToLocalInternal(`${getDatePart(date)}T23:59:59.999`);
+			const first = !timed1 && timed2 ? endOfDay(date1) : parseDateToLocalInternal(date1);
+			const second = timed1 && !timed2 ? endOfDay(date2) : parseDateToLocalInternal(date2);
+			return first.getTime() < second.getTime();
+		}
 		// Step 1: Parse all dates to UTC anchors for consistency
 		const d1UTC = parseDateToUTC(date1);
 		const d2UTC = parseDateToUTC(date2);
@@ -1009,7 +1235,12 @@ export function isBeforeDateTimeAware(date1: string, date2: string): boolean {
 		// Step 4: Direct comparison with consistent UTC timestamps
 		return d1Final.getTime() < d2Final.getTime();
 	} catch (error) {
-		console.error("Error comparing dates time-aware:", { date1, date2, error });
+		tasknotesLogger.error("Error comparing dates time-aware:", {
+			category: "validation",
+			operation: "comparing-dates-time-aware",
+			details: { date1, date2 },
+			error: error,
+		});
 		return false;
 	}
 }
@@ -1044,7 +1275,12 @@ export function isOverdueTimeAware(
 			return isBefore(taskDateUTC, todayUTCAnchor);
 		}
 	} catch (error) {
-		console.error("Error checking overdue status:", { dateString, error });
+		tasknotesLogger.error("Error checking overdue status:", {
+			category: "validation",
+			operation: "checking-overdue-status",
+			details: { dateString },
+			error: error,
+		});
 		return false;
 	}
 }
@@ -1057,13 +1293,18 @@ export function isTodayTimeAware(dateString: string): boolean {
 
 	try {
 		const taskDate = hasTimeComponent(dateString)
-			? parseDate(dateString)
+			? parseDateToLocalInternal(dateString)
 			: parseDateAsLocal(dateString);
-		const now = new Date();
+		const now = vaultDate();
 
 		return isSameDay(taskDate, now);
 	} catch (error) {
-		console.error("Error checking if today:", { dateString, error });
+		tasknotesLogger.error("Error checking if today:", {
+			category: "validation",
+			operation: "checking-if-today",
+			details: { dateString },
+			error: error,
+		});
 		return false;
 	}
 }
@@ -1095,7 +1336,7 @@ export function validateDateTimeInput(dateValue: string, timeValue?: string): bo
 		}
 
 		return true;
-	} catch (error) {
+	} catch {
 		return false;
 	}
 }
@@ -1104,13 +1345,13 @@ export function validateDateTimeInput(dateValue: string, timeValue?: string): bo
  * Validates and filters a complete_instances array to contain only valid YYYY-MM-DD dates
  * This prevents issues with invalid time-only entries like "T00:00"
  */
-export function validateCompleteInstances(instances: any[]): string[] {
+export function validateCompleteInstances(instances: unknown[]): string[] {
 	if (!Array.isArray(instances)) {
 		return [];
 	}
 
 	return instances
-		.filter((instance) => {
+		.filter((instance): instance is string => {
 			// Must be a non-empty string
 			if (typeof instance !== "string" || !instance.trim()) {
 				return false;
@@ -1132,14 +1373,15 @@ export function validateCompleteInstances(instances: any[]): string[] {
 
 			// Must be a valid date (this should not fail for YYYY-MM-DD format, but check anyway)
 			try {
-				parseDate(trimmed);
+				parseDateToLocalInternal(trimmed);
 				return true;
 			} catch (error) {
-				console.warn(
-					"Invalid complete_instances entry (date parsing failed):",
-					instance,
-					error
-				);
+				tasknotesLogger.warn("Invalid complete_instances entry (date parsing failed):", {
+					category: "validation",
+					operation: "invalid-complete-instances-entry-date-parsing",
+					details: { value: instance },
+					error: error,
+				});
 				return false;
 			}
 		})
@@ -1150,7 +1392,7 @@ export function validateCompleteInstances(instances: any[]): string[] {
  * Get current date+time in local timezone as YYYY-MM-DDTHH:mm format
  */
 export function getCurrentDateTimeString(): string {
-	const now = new Date();
+	const now = vaultDate();
 	return format(now, "yyyy-MM-dd'T'HH:mm");
 }
 
@@ -1159,7 +1401,18 @@ export function getCurrentDateTimeString(): string {
  */
 export function addDaysToDateTime(dateString: string, days: number): string {
 	try {
-		const parsed = parseDate(dateString);
+		// Floating values are clock times: add calendar days and keep the clock time,
+		// even when the original or the result falls in a DST gap in the vault zone.
+		const floating = dateString
+			.trim()
+			.match(/^(\d{4})-(\d{2})-(\d{2})T((?:[01]\d|2[0-3]):[0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/);
+		if (floating) {
+			const [, year, month, day, clock] = floating;
+			const civil = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + days));
+			return `${civil.toISOString().slice(0, 10)}T${clock}`;
+		}
+
+		const parsed = parseDateToLocalInternal(dateString);
 		const result = addDaysFns(parsed, days);
 
 		// Preserve time format if original had time
@@ -1169,7 +1422,12 @@ export function addDaysToDateTime(dateString: string, days: number): string {
 			return format(result, "yyyy-MM-dd");
 		}
 	} catch (error) {
-		console.error("Error adding days to datetime:", { dateString, days, error });
+		tasknotesLogger.error("Error adding days to datetime:", {
+			category: "validation",
+			operation: "adding-days-datetime",
+			details: { dateString, days },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -1216,7 +1474,12 @@ export function createUTCDateForRRule(dateString: string): Date {
 
 		return utcDate;
 	} catch (error) {
-		console.error("Error creating UTC date for RRULE:", { dateString, error });
+		tasknotesLogger.error("Error creating UTC date for RRULE:", {
+			category: "validation",
+			operation: "creating-utc-date-rrule",
+			details: { dateString },
+			error: error,
+		});
 		throw error;
 	}
 }
@@ -1260,7 +1523,11 @@ export function isTodayUTC(date: Date): boolean {
 			date.getUTCDate() === todayUTCAnchor.getUTCDate()
 		);
 	} catch (error) {
-		console.error("Error in isTodayUTC:", error);
+		tasknotesLogger.error("Error in isTodayUTC:", {
+			category: "validation",
+			operation: "istodayutc",
+			error: error,
+		});
 		return false;
 	}
 }
@@ -1284,10 +1551,11 @@ export function normalizeCalendarBoundariesToUTC(
 
 		return { utcStart, utcEnd };
 	} catch (error) {
-		console.error("Error normalizing calendar boundaries to UTC:", {
-			startDate,
-			endDate,
-			error,
+		tasknotesLogger.error("Error normalizing calendar boundaries to UTC:", {
+			category: "provider",
+			operation: "normalizing-calendar-boundaries-utc",
+			details: { startDate, endDate },
+			error: error,
 		});
 		throw error;
 	}
@@ -1304,7 +1572,12 @@ export function formatDateAsUTCString(date: Date): string {
 		const day = String(date.getUTCDate()).padStart(2, "0");
 		return `${year}-${month}-${day}`;
 	} catch (error) {
-		console.error("Error formatting date as UTC string:", { date, error });
+		tasknotesLogger.error("Error formatting date as UTC string:", {
+			category: "validation",
+			operation: "formatting-date-as-utc-string",
+			details: { date },
+			error: error,
+		});
 		// Fallback to ISO string date part
 		return date.toISOString().split("T")[0];
 	}
@@ -1325,7 +1598,11 @@ export function formatDateForStorage(date: Date): string {
 	try {
 		// Validate input
 		if (!date || !(date instanceof Date) || isNaN(date.getTime())) {
-			console.warn("formatDateForStorage received invalid date:", date);
+			tasknotesLogger.warn("formatDateForStorage received invalid date:", {
+				category: "validation",
+				operation: "formatdateforstorage-received-invalid-date",
+				details: { value: date },
+			});
 			return "";
 		}
 
@@ -1337,7 +1614,12 @@ export function formatDateForStorage(date: Date): string {
 
 		return `${year}-${month}-${day}`;
 	} catch (error) {
-		console.error("Error formatting date for storage:", { date, error });
+		tasknotesLogger.error("Error formatting date for storage:", {
+			category: "validation",
+			operation: "formatting-date-storage",
+			details: { date },
+			error: error,
+		});
 		// Return empty string for invalid dates rather than potentially incorrect fallback
 		return "";
 	}
@@ -1463,7 +1745,7 @@ export function isValidDateInput(value: string): boolean {
 
 	// Check if it's a valid ISO date format
 	try {
-		const parsed = parseDate(trimmed);
+		const parsed = parseDateToLocalInternal(trimmed);
 		return isValid(parsed);
 	} catch {
 		return false;
@@ -1488,7 +1770,12 @@ export function resolveNaturalLanguageDate(value: string): string {
 				normalized as keyof typeof NATURAL_LANGUAGE_DATE_PATTERNS
 			]();
 		} catch (error) {
-			console.error("Error resolving natural language date:", { value, error });
+			tasknotesLogger.error("Error resolving natural language date:", {
+				category: "validation",
+				operation: "resolving-natural-language-date",
+				details: { value },
+				error: error,
+			});
 			return value;
 		}
 	}
@@ -1523,7 +1810,12 @@ export function resolveNaturalLanguageDate(value: string): string {
 			return addWeeksToDateString(getTodayString(), -weeks);
 		}
 	} catch (error) {
-		console.error("Error parsing relative natural language date:", { value, error });
+		tasknotesLogger.error("Error parsing relative natural language date:", {
+			category: "validation",
+			operation: "parsing-relative-natural-language-date",
+			details: { value },
+			error: error,
+		});
 	}
 
 	// Return original value if not a natural language pattern

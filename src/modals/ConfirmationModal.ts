@@ -1,4 +1,7 @@
-import { App, Modal, Setting } from "obsidian";
+import { applyModalShell } from "../ui/kit/modal";
+import { uiText } from "../i18n/runtime";
+import { msg } from "@lingui/core/macro";
+import { App, Modal } from "obsidian";
 
 export interface ConfirmationModalOptions {
 	title: string;
@@ -19,12 +22,14 @@ export interface ConfirmationModalOptions {
 export class ConfirmationModal extends Modal {
 	private options: ConfirmationModalOptions;
 	private resolve: (confirmed: boolean) => void;
+	private answered = false;
 
 	constructor(app: App, options: ConfirmationModalOptions) {
 		super(app);
+		applyModalShell(this);
 		this.options = {
-			confirmText: "Confirm",
-			cancelText: "Cancel",
+			confirmText: uiText(msg({ message: "Confirm", context: "modals/ConfirmationModal: ConfirmationModal confirmText" })),
+			cancelText: uiText(msg({ message: "Cancel", context: "modals/ConfirmationModal: ConfirmationModal cancelText" })),
 			isDestructive: false,
 			...options,
 		};
@@ -41,21 +46,20 @@ export class ConfirmationModal extends Modal {
 		const { contentEl } = this;
 		contentEl.empty();
 
-		new Setting(contentEl).setName(this.options.title).setHeading();
+		this.setTitle(this.options.title);
 
 		contentEl.createEl("p", { text: this.options.message });
 
-		const buttonContainer = contentEl.createEl("div", { cls: "modal-button-container" });
-		buttonContainer.style.display = "flex";
-		buttonContainer.style.gap = "10px";
-		buttonContainer.style.justifyContent = "flex-end";
-		buttonContainer.style.marginTop = "20px";
+		const buttonContainer = contentEl.createDiv({ cls: "modal-button-container" });
 
 		// Optional third button (e.g., "Cancel" to go back to editing)
 		let thirdButton: HTMLButtonElement | null = null;
 		if (this.options.thirdButtonText) {
-			thirdButton = buttonContainer.createEl("button", { text: this.options.thirdButtonText });
+			thirdButton = buttonContainer.createEl("button", {
+				text: this.options.thirdButtonText,
+			});
 			thirdButton.addEventListener("click", () => {
+				this.answered = true;
 				if (this.options.onThirdButton) {
 					this.options.onThirdButton();
 				}
@@ -65,6 +69,7 @@ export class ConfirmationModal extends Modal {
 
 		const cancelButton = buttonContainer.createEl("button", { text: this.options.cancelText });
 		cancelButton.addEventListener("click", () => {
+			this.answered = true;
 			this.resolve(false);
 			this.close();
 		});
@@ -74,19 +79,15 @@ export class ConfirmationModal extends Modal {
 			cls: this.options.isDestructive ? "mod-warning" : "mod-cta",
 		});
 
-		if (this.options.isDestructive) {
-			confirmButton.style.backgroundColor = "var(--color-red)";
-			confirmButton.style.color = "white";
-		}
-
 		confirmButton.addEventListener("click", () => {
+			this.answered = true;
 			this.resolve(true);
 			this.close();
 		});
 
 		// Focus the appropriate button based on defaultToConfirm option
 		// Use setTimeout to ensure the DOM is fully rendered before focusing
-		setTimeout(() => {
+		window.setTimeout(() => {
 			if (this.options.defaultToConfirm) {
 				confirmButton.focus();
 			} else {
@@ -99,6 +100,7 @@ export class ConfirmationModal extends Modal {
 	onClose() {
 		const { contentEl } = this;
 		contentEl.empty();
+		if (!this.answered) this.options.onThirdButton?.();
 		// Ensure promise is resolved even if modal is closed without selection
 		if (this.resolve) {
 			this.resolve(false);

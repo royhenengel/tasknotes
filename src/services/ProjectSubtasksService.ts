@@ -1,12 +1,17 @@
-/* eslint-disable no-console, @typescript-eslint/no-non-null-assertion */
-import { TFile } from "obsidian";
+/* eslint-disable @typescript-eslint/no-non-null-assertion -- Project graph construction validates parent links before dereferencing. */
+import { EventRef, TFile } from "obsidian";
+import { sortSubtaskFilesByRelationshipsView } from "../bases/relationshipSubtaskSort";
 import TaskNotesPlugin from "../main";
 import { TaskInfo } from "../types";
 import { parseLinkToPath } from "../utils/linkUtils";
 import { normalizeSingleProject } from "../utils/projectUtils";
+import { createTaskNotesLogger } from "../utils/tasknotesLogger";
+
+const tasknotesLogger = createTaskNotesLogger({ tag: "Services/ProjectSubtasksService" });
 
 export class ProjectSubtasksService {
 	private plugin: TaskNotesPlugin;
+	private cacheEventRefs: EventRef[] = [];
 
 	// Pre-computed reverse index: taskPath -> isUsedAsProject
 	private projectIndex = new Map<string, boolean>();
@@ -22,6 +27,20 @@ export class ProjectSubtasksService {
 
 	constructor(plugin: TaskNotesPlugin) {
 		this.plugin = plugin;
+		this.registerCacheInvalidation();
+	}
+
+	private registerCacheInvalidation(): void {
+		if (!this.plugin.cacheManager?.on) {
+			return;
+		}
+
+		const invalidate = () => this.invalidateIndex();
+		this.cacheEventRefs = [
+			this.plugin.cacheManager.on("file-updated", invalidate),
+			this.plugin.cacheManager.on("file-renamed", invalidate),
+			this.plugin.cacheManager.on("file-deleted", invalidate),
+		];
 	}
 
 	/**
@@ -81,7 +100,11 @@ export class ProjectSubtasksService {
 
 			return linkedTasks;
 		} catch (error) {
-			console.error("Error getting tasks linked to project:", error);
+			tasknotesLogger.error("Error getting tasks linked to project:", {
+				category: "persistence",
+				operation: "getting-tasks-linked-project",
+				error: error,
+			});
 			return [];
 		}
 	}
@@ -139,7 +162,11 @@ export class ProjectSubtasksService {
 
 			return false;
 		} catch (error) {
-			console.error("Error checking if link is from projects field:", error);
+			tasknotesLogger.error("Error checking if link is from projects field:", {
+				category: "persistence",
+				operation: "checking-if-link-projects-field",
+				error: error,
+			});
 			return false;
 		}
 	}
@@ -163,7 +190,6 @@ export class ProjectSubtasksService {
 	 * Build reverse index of all project files (one scan instead of per-task scans)
 	 */
 	private buildProjectIndex(): void {
-		const startTime = Date.now();
 		this.projectIndex.clear();
 		this.stats.indexBuilds++;
 
@@ -206,7 +232,6 @@ export class ProjectSubtasksService {
 						linkPath,
 						sourcePath
 					);
-					// After line 207:
 
 					if (resolvedFile) {
 						projectPaths.add(resolvedFile.path);
@@ -220,12 +245,12 @@ export class ProjectSubtasksService {
 			}
 
 			this.indexLastBuilt = Date.now();
-			const duration = Date.now() - startTime;
-			console.log(
-				`[ProjectSubtasksService] Built project index: ${this.projectIndex.size} projects from ${Object.keys(resolvedLinks).length} files in ${duration}ms`
-			);
 		} catch (error) {
-			console.error("Error building project index:", error);
+			tasknotesLogger.error("Error building project index:", {
+				category: "persistence",
+				operation: "building-project-index",
+				error: error,
+			});
 		}
 	}
 
@@ -239,12 +264,20 @@ export class ProjectSubtasksService {
 		}
 	}
 
+	invalidateIndex(): void {
+		this.projectIndex.clear();
+		this.indexLastBuilt = 0;
+	}
+
 	/**
 	 * Cleanup when service is destroyed
 	 */
 	destroy(): void {
-		// Clear index and reset stats
-		this.projectIndex.clear();
+		for (const ref of this.cacheEventRefs) {
+			this.plugin.cacheManager.offref(ref);
+		}
+		this.cacheEventRefs = [];
+		this.invalidateIndex();
 		this.stats = {
 			indexBuilds: 0,
 			indexHits: 0,
@@ -252,9 +285,35 @@ export class ProjectSubtasksService {
 		};
 	}
 
-	/**
-	 * Sort tasks by priority and status
-	 */
+	async sortTasksByRelationshipsView(parent: TFile, tasks: TaskInfo[]): Promise<TaskInfo[]> {
+		const fallback = this.sortTasks([...tasks]);
+		if (fallback.length < 2) return fallback;
+
+		const path = this.plugin.settings?.commandFileMapping?.relationships;
+		if (!path) return fallback;
+		const base = this.plugin.app.vault.getFileByPath(path);
+		if (base?.extension !== "base") return fallback;
+
+		const tasksByPath = new Map(fallback.map((task) => [task.path, task]));
+		const files = fallback.map((task) => this.plugin.app.vault.getFileByPath(task.path));
+		if (!files.every((file): file is TFile => file instanceof TFile)) return fallback;
+
+		try {
+			const paths = await sortSubtaskFilesByRelationshipsView(
+				this.plugin.app,
+				base,
+				parent,
+				files
+			);
+			const sorted = paths?.map((path) => tasksByPath.get(path));
+			return sorted?.every((task): task is TaskInfo => task !== undefined) ? sorted : fallback;
+		} catch {
+			// The configured Base may be invalid or the host's embed API unavailable.
+			return fallback;
+		}
+	}
+
+	/** Sort by completion, priority, due date and title. */
 	sortTasks(tasks: TaskInfo[]): TaskInfo[] {
 		return tasks.sort((a, b) => {
 			// First sort by completion status (incomplete first)
@@ -287,3 +346,5 @@ export class ProjectSubtasksService {
 		});
 	}
 }
+
+/* eslint-enable @typescript-eslint/no-non-null-assertion -- Re-enable after the project service implementation. */

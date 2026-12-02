@@ -277,6 +277,19 @@ describe('NaturalLanguageParser - Status Extraction', () => {
       expect(result.title).toBe('Task');
     });
 
+    it('prefers the full triggered status value when it contains a shorter status label', () => {
+      const statusConfigs: StatusConfig[] = [
+        { id: 'resource', value: '30 Resource', label: 'Resource', color: '#666666', isCompleted: false, order: 1, autoArchive: false, autoArchiveDelay: 0 },
+        { id: 'person', value: '31 Resource - Person', label: 'Person', color: '#0066cc', isCompleted: false, order: 2, autoArchive: false, autoArchiveDelay: 0 }
+      ];
+      const parser = new NaturalLanguageParser(statusConfigs, priorityConfigs, false);
+
+      const result = parser.parseInput('Test *31 Resource - Person*');
+
+      expect(result.status).toBe('31 Resource - Person');
+      expect(result.title).toBe('Test');
+    });
+
     it('should extract status without trigger (fallback) and remove it', () => {
       const statusConfigs: StatusConfig[] = [
         { id: 'done', value: 'done', label: 'Done', color: '#00aa00', isCompleted: true, order: 1, autoArchive: false, autoArchiveDelay: 0 }
@@ -421,6 +434,20 @@ describe('NaturalLanguageParser - Status Extraction', () => {
     });
   });
   describe('Priority Extraction (New Logic)', () => {
+    it('consumes a whole priority token before date and duration cleanup without eating authored punctuation', () => {
+      const parser = new NaturalLanguageParser([], [
+        { id: 'high', value: 'high', label: 'High', color: '#ff0000', weight: 1 }
+      ], true);
+      const parsed = parser.parseInput('Call Sam tomorrow at 3pm #work @phone !high 30m');
+      expect(parsed.title).toBe('Call Sam');
+      expect(parsed.priority).toBe('high');
+      expect(parsed.estimate).toBe(30);
+      expect(parser.parseInput('Call Sam! !high tomorrow').title).toBe('Call Sam!');
+      const literal = parser.parseInput('Call Sam `!high` tomorrow');
+      expect(literal.title).toContain('!high');
+      expect(literal.priority).toBeUndefined();
+    });
+
     it('should extract priority with trigger', () => {
       const priorityConfigs: PriorityConfig[] = [
         { id: 'high', value: 'high', label: 'High', color: '#red', weight: 1 }

@@ -1,12 +1,12 @@
-import { IncomingMessage, ServerResponse } from "http";
-import { parse } from "url";
+import { parseVaultDateOption } from "../utils/vaultTime";
+import { parseRequestUrl, type HTTPRequestLike, type HTTPResponseLike } from "./httpTypes";
 import { BaseController } from "./BaseController";
 import TaskNotesPlugin from "../main";
 import { OAuthService } from "../services/OAuthService";
 import { ICSSubscriptionService } from "../services/ICSSubscriptionService";
 import { CalendarProviderRegistry } from "../services/CalendarProvider";
 import { OAuthProvider } from "../types";
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
+ 
 import { Get } from "../utils/OpenAPIDecorators";
 import { collectCalendarEvents } from "../utils/calendarUtils";
 
@@ -21,7 +21,7 @@ export class CalendarsController extends BaseController {
 	}
 
 	@Get("/api/calendars")
-	async getCalendars(req: IncomingMessage, res: ServerResponse): Promise<void> {
+	async getCalendars(req: HTTPRequestLike, res: HTTPResponseLike): Promise<void> {
 		try {
 			const providers = await this.getProvidersOverview();
 			const subscriptions = this.icsSubscriptionService.getSubscriptions();
@@ -37,33 +37,33 @@ export class CalendarsController extends BaseController {
 					},
 				})
 			);
-		} catch (error: any) {
-			this.sendResponse(res, 500, this.errorResponse(error.message));
+		} catch (error: unknown) {
+			this.sendResponse(res, 500, this.errorResponse(this.getErrorMessage(error)));
 		}
 	}
 
 	@Get("/api/calendars/google")
-	async getGoogleCalendars(req: IncomingMessage, res: ServerResponse): Promise<void> {
+	async getGoogleCalendars(req: HTTPRequestLike, res: HTTPResponseLike): Promise<void> {
 		try {
 			const data = await this.getProviderDetails("google");
 			this.sendResponse(res, 200, this.successResponse(data));
-		} catch (error: any) {
-			this.sendResponse(res, 500, this.errorResponse(error.message));
+		} catch (error: unknown) {
+			this.sendResponse(res, 500, this.errorResponse(this.getErrorMessage(error)));
 		}
 	}
 
 	@Get("/api/calendars/microsoft")
-	async getMicrosoftCalendars(req: IncomingMessage, res: ServerResponse): Promise<void> {
+	async getMicrosoftCalendars(req: HTTPRequestLike, res: HTTPResponseLike): Promise<void> {
 		try {
 			const data = await this.getProviderDetails("microsoft");
 			this.sendResponse(res, 200, this.successResponse(data));
-		} catch (error: any) {
-			this.sendResponse(res, 500, this.errorResponse(error.message));
+		} catch (error: unknown) {
+			this.sendResponse(res, 500, this.errorResponse(this.getErrorMessage(error)));
 		}
 	}
 
 	@Get("/api/calendars/subscriptions")
-	async getSubscriptions(req: IncomingMessage, res: ServerResponse): Promise<void> {
+	async getSubscriptions(req: HTTPRequestLike, res: HTTPResponseLike): Promise<void> {
 		try {
 			const subscriptions = this.icsSubscriptionService.getSubscriptions();
 
@@ -80,19 +80,20 @@ export class CalendarsController extends BaseController {
 					subscriptions: subscriptionsWithStatus,
 				})
 			);
-		} catch (error: any) {
-			this.sendResponse(res, 500, this.errorResponse(error.message));
+		} catch (error: unknown) {
+			this.sendResponse(res, 500, this.errorResponse(this.getErrorMessage(error)));
 		}
 	}
 
 	@Get("/api/calendars/events")
-	async getEvents(req: IncomingMessage, res: ServerResponse): Promise<void> {
+	async getEvents(req: HTTPRequestLike, res: HTTPResponseLike): Promise<void> {
 		try {
-			const parsedUrl = parse(req.url || "", true);
-			const params = parsedUrl.query;
+			const params = parseRequestUrl(req).searchParams;
 
-			const startDate = params.start ? new Date(params.start as string) : null;
-			const endDate = params.end ? new Date(params.end as string) : null;
+			const start = params.get("start");
+			const end = params.get("end");
+			const startDate = start ? parseVaultDateOption(start) : null;
+			const endDate = end ? parseVaultDateOption(end) : null;
 
 			const result = collectCalendarEvents(
 				this.calendarProviderRegistry,
@@ -101,19 +102,21 @@ export class CalendarsController extends BaseController {
 			);
 
 			this.sendResponse(res, 200, this.successResponse(result));
-		} catch (error: any) {
-			this.sendResponse(res, 500, this.errorResponse(error.message));
+		} catch (error: unknown) {
+			this.sendResponse(res, 500, this.errorResponse(this.getErrorMessage(error)));
 		}
 	}
 
-	private async getProvidersOverview(): Promise<any[]> {
-		const providers: any[] = [];
+	private async getProvidersOverview(): Promise<unknown[]> {
+		const providers: unknown[] = [];
 
 		// Google Calendar
-		const googleConnected = await this.oauthService.isConnected("google");
-		const googleConnection = googleConnected
+		const googleConnection = (await this.oauthService.isConnected("google"))
 			? await this.oauthService.getConnection("google")
 			: null;
+		// The calendar service connects Google without this vault holding a Google account.
+		const googleConnected =
+			googleConnection !== null || this.plugin.hostedGoogleCalendarService?.isConnected() === true;
 		const googleCalendars = this.plugin.googleCalendarService?.getAvailableCalendars() || [];
 
 		providers.push({
@@ -147,9 +150,13 @@ export class CalendarsController extends BaseController {
 		return providers;
 	}
 
-	private async getProviderDetails(provider: OAuthProvider): Promise<any> {
-		const connected = await this.oauthService.isConnected(provider);
-		const connection = connected ? await this.oauthService.getConnection(provider) : null;
+	private async getProviderDetails(provider: OAuthProvider): Promise<unknown> {
+		const connection = (await this.oauthService.isConnected(provider))
+			? await this.oauthService.getConnection(provider)
+			: null;
+		const connected =
+			connection !== null ||
+			(provider === "google" && this.plugin.hostedGoogleCalendarService?.isConnected() === true);
 
 		if (!connected) {
 			return { connected: false };

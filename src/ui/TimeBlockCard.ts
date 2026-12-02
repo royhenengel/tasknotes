@@ -1,3 +1,5 @@
+import { uiText } from "../i18n/runtime";
+import { msg } from "@lingui/core/macro";
 import { setIcon } from "obsidian";
 import TaskNotesPlugin from "../main";
 import { TimeBlock } from "../types";
@@ -15,97 +17,44 @@ export const DEFAULT_TIMEBLOCK_CARD_OPTIONS: TimeBlockCardOptions = {
 	showAttachments: true,
 };
 
-/**
- * Create a timeblock card for Bases calendar list view
- * Shows timeblock title, time range, and optional description/attachments
- */
 export function createTimeBlockCard(
 	timeblock: TimeBlock,
 	plugin: TaskNotesPlugin,
 	options: Partial<TimeBlockCardOptions> = {}
 ): HTMLElement {
 	const opts = { ...DEFAULT_TIMEBLOCK_CARD_OPTIONS, ...options };
-
-	const card = document.createElement("div");
-	card.className = "task-card task-card--timeblock";
-
-	(card as any).dataset.key = `timeblock-${timeblock.id}`;
-
-	// Main row
-	const mainRow = card.createEl("div", { cls: "task-card__main-row" });
-
-	// Left indicator area: clock icon
-	const leftIconWrap = mainRow.createEl("span", { cls: "timeblock-card__icon" });
-	const leftIcon = leftIconWrap.createDiv();
-	setIcon(leftIcon, "clock");
-
-	// Styling for icon area
-	leftIconWrap.style.display = "inline-flex";
-	leftIconWrap.style.width = "16px";
-	leftIconWrap.style.height = "16px";
-	leftIconWrap.style.marginRight = "8px";
-	leftIconWrap.style.alignItems = "center";
-	leftIconWrap.style.justifyContent = "center";
-	leftIconWrap.style.flexShrink = "0";
-	leftIcon.style.width = "100%";
-	leftIcon.style.height = "100%";
-	leftIcon.style.color = timeblock.color || "var(--color-accent)";
-
-	// Content
-	const content = mainRow.createEl("div", { cls: "task-card__content" });
-
-	// Title with time range
-	const titleText = timeblock.title || "Timeblock";
-	const timeRange = `${timeblock.startTime} - ${timeblock.endTime}`;
-	content.createEl("div", {
-		cls: "task-card__title",
-		text: titleText,
+	const card = activeWindow.createDiv({ cls: "task-card task-card--timeblock" });
+	card.dataset.key = `timeblock-${timeblock.id}`;
+	// Same colour the timeblock has in the grid views.
+	card.style.setProperty(
+		"--current-status-color",
+		timeblock.color || plugin.settings?.calendarViewSettings?.defaultTimeblockColor || "var(--text-muted)"
+	);
+	const mainRow = card.createDiv({ cls: "task-card__main-row" });
+	const icon = mainRow.createSpan({ cls: "timeblock-card__icon" });
+	icon.setAttribute("aria-hidden", "true");
+	setIcon(icon, "clock");
+	const content = mainRow.createDiv({ cls: "task-card__content" });
+	content.createDiv({ cls: "task-card__title" }).createSpan({
+		cls: "task-card__title-text",
+		text: timeblock.title || uiText(msg({ message: "Timeblock", context: "ui/TimeBlockCard: createTimeBlockCard display" })),
 	});
-
-	// Metadata line: time range
-	const metadata = content.createEl("div", { cls: "task-card__metadata" });
-	metadata.textContent = timeRange;
-
-	// Description (if available and enabled)
+	const metadata = content.createDiv({ cls: "task-card__metadata" });
+	metadata.createSpan({ cls: "timeblock-card__time", text: `${timeblock.startTime} – ${timeblock.endTime}` });
 	if (opts.showDescription && timeblock.description) {
-		const description = content.createEl("div", {
-			cls: "task-card__description",
-			text: timeblock.description,
-		});
-		description.style.fontSize = "var(--tn-font-size-sm)";
-		description.style.color = "var(--tn-text-muted)";
-		description.style.marginTop = "4px";
+		card.createDiv({ cls: "task-card__description", text: timeblock.description });
 	}
-
-	// Attachments (if available and enabled)
 	if (opts.showAttachments && timeblock.attachments && timeblock.attachments.length > 0) {
-		const attachmentsEl = content.createEl("div", {
-			cls: "timeblock-card__attachments",
-		});
-		attachmentsEl.style.fontSize = "var(--tn-font-size-sm)";
-		attachmentsEl.style.color = "var(--tn-text-muted)";
-		attachmentsEl.style.marginTop = "4px";
-
-		const attachmentText =
-			timeblock.attachments.length === 1
-				? "1 attachment"
-				: `${timeblock.attachments.length} attachments`;
-		attachmentsEl.textContent = `📎 ${attachmentText}`;
+		const attachments = metadata.createSpan({ cls: "timeblock-card__attachments" });
+		const attachmentIcon = attachments.createSpan();
+		attachmentIcon.setAttribute("aria-hidden", "true");
+		setIcon(attachmentIcon, "paperclip");
+		attachments.createSpan({ text: uiText(msg({ message: "{count, plural, one {# attachment} other {# attachments}}", context: "timeblock attachment count" }), { count: timeblock.attachments.length }) });
 	}
-
-	// Click handler - open timeblock modal
-	card.addEventListener("click", (e) => {
+	card.addEventListener("click", () => {
 		if (opts.eventDate && opts.originalDate) {
-			showTimeblockInfoModal(timeblock, opts.eventDate, opts.originalDate, plugin);
+			void showTimeblockInfoModal(timeblock, opts.eventDate, opts.originalDate, plugin);
 		}
 	});
-
-	// Apply custom color if provided (used for icon color)
-	if (timeblock.color) {
-		card.style.setProperty("--current-status-color", timeblock.color);
-	} else {
-		card.style.setProperty("--current-status-color", "var(--color-accent)");
-	}
-
 	return card;
 }
