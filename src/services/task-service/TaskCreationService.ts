@@ -344,6 +344,21 @@ export class TaskCreationService {
 			if (taskData.customFrontmatter) {
 				finalFrontmatter = { ...finalFrontmatter, ...taskData.customFrontmatter };
 			}
+			// LifeOS fork: a template chosen for this task defines what kind of task
+			// it is. Its frontmatter wins over user-field defaults (for example the
+			// default type), while a value the user actually changed is kept.
+			if (taskData.bodyTemplate) {
+				for (const field of runtime.fieldMapper.getUserFields()) {
+					if (!field?.key || !(field.key in templateResult.frontmatter)) continue;
+					const current = taskData.customFrontmatter?.[field.key];
+					const isDefault =
+						current === undefined ||
+						JSON.stringify(current) === JSON.stringify(field.defaultValue);
+					if (isDefault) {
+						finalFrontmatter[field.key] = templateResult.frontmatter[field.key];
+					}
+				}
+			}
 			if (titleIsRepresentedByFilename) {
 				delete finalFrontmatter[runtime.fieldMapper.toUserField("title")];
 			}

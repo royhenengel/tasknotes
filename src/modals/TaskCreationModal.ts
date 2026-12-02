@@ -75,6 +75,7 @@ export interface TaskCreationOptions {
 	prePopulatedValues?: TaskCreationPrepopulatedValues;
 	onTaskCreated?: (task: TaskInfo) => void;
 	creationContext?: "manual-creation" | "modal-inline-creation"; // Folder behavior context
+	bodyTemplate?: string; // LifeOS fork: template chosen for this task
 }
 
 type OpenTaskAfterCreationMode = TaskNotesPlugin["settings"]["openTaskAfterCreation"];
@@ -736,6 +737,10 @@ export class TaskCreationModal extends TaskModal {
 		const attachments = getLinkedAttachmentReferences(this.attachmentEntries);
 		if (attachments.length > 0) {
 			taskData.attachments = attachments;
+		}
+		if (this.options.bodyTemplate) {
+			(taskData as Partial<TaskInfo> & { bodyTemplate?: string }).bodyTemplate =
+				this.options.bodyTemplate;
 		}
 		const prePopulatedCustomFrontmatter = this.options.prePopulatedValues?.customFrontmatter;
 		if (prePopulatedCustomFrontmatter) {

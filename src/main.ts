@@ -41,6 +41,7 @@ import {
 } from "./types";
 
 import { TaskCreationModal } from "./modals/TaskCreationModal";
+import { TaskTemplateChoiceModal } from "./modals/TaskTemplateChoiceModal";
 import { TaskEditModal } from "./modals/TaskEditModal";
 import { openTaskSelector } from "./modals/TaskSelectorWithCreateModal";
 import { ProjectSelectModal } from "./modals/ProjectSelectModal";
@@ -1403,12 +1404,25 @@ export default class TaskNotesPlugin extends Plugin {
 	}
 
 	openTaskCreationModal(prePopulatedValues?: Partial<TaskInfo>) {
-		new TaskCreationModal(this.app, this, {
-			prePopulatedValues: this.applyParentNoteProjectDefault(
-				prePopulatedValues,
-				"task-creation"
-			),
-		}).open();
+		const open = (bodyTemplate?: string) =>
+			new TaskCreationModal(this.app, this, {
+				prePopulatedValues: this.applyParentNoteProjectDefault(
+					prePopulatedValues,
+					"task-creation"
+				),
+				bodyTemplate,
+			}).open();
+
+		// LifeOS fork: with two or more named templates, ask which kind of task
+		// to create first (as Notion's "New" menu lists a database's templates).
+		const choices = (this.settings.taskCreationDefaults.bodyTemplateChoices ?? []).filter(
+			(choice) => choice?.name?.trim() && choice?.path?.trim()
+		);
+		if (choices.length < 2) {
+			open(choices[0]?.path);
+			return;
+		}
+		new TaskTemplateChoiceModal(this.app, choices, (choice) => open(choice.path)).open();
 	}
 
 	private applyParentNoteProjectDefault(

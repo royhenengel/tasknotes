@@ -334,7 +334,11 @@ export class TaskService {
 		const defaults = this.plugin.settings.taskCreationDefaults;
 
 		// Check if body template is enabled and configured
-		if (!defaults.useBodyTemplate || !defaults.bodyTemplate?.trim()) {
+		// LifeOS fork: a template chosen for this task wins over the default one.
+		const chosenTemplate = taskData.bodyTemplate?.trim() || "";
+		const configuredTemplate =
+			chosenTemplate || (defaults.useBodyTemplate ? defaults.bodyTemplate?.trim() || "" : "");
+		if (!configuredTemplate) {
 			// No template configured, return empty frontmatter and details as body
 			return {
 				frontmatter: {},
@@ -344,7 +348,7 @@ export class TaskService {
 
 		try {
 			// Normalize the template path and ensure it has .md extension
-			let templatePath = normalizePath(defaults.bodyTemplate.trim());
+			let templatePath = normalizePath(configuredTemplate);
 			if (!templatePath.endsWith(".md")) {
 				templatePath += ".md";
 			}

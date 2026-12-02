@@ -287,6 +287,10 @@ export interface TaskCreationDefaults {
 	// Body template settings
 	bodyTemplate: string; // Path to template file for task body, empty = no template
 	useBodyTemplate: boolean; // Whether to use body template by default
+	// LifeOS fork: named templates offered when a task is created (for example
+	// Personal, Technical, Bug). With two or more, the Create task command asks
+	// which one to use. Empty or missing keeps the single body template.
+	bodyTemplateChoices?: Array<{ name: string; path: string }>;
 	occurrenceBodyTemplate: string; // Fallback template file for materialized occurrence notes
 	useOccurrenceBodyTemplate: boolean; // Whether to use occurrenceBodyTemplate when the parent has no occurrence_template
 	// Reminder defaults
