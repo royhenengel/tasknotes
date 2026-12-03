@@ -538,10 +538,13 @@ function getPrioritySuggestions(query: string, plugin: TaskNotesPlugin): Complet
 	return priorities
 		.filter((p) => [p.value, p.label, configLabel(p)].some(label => label.toLowerCase().includes(query.toLowerCase())))
 		.slice(0, 10)
-		.map((p) => ({
+		.map((p, index) => ({
 			label: configLabel(p),
 			apply: p.value + " ",
 			type: "text",
+			// LifeOS fork: keep the order from settings (the list is otherwise
+			// sorted by label), so the most important quadrant comes first.
+			boost: 50 - index,
 			info: uiText(msg({ message: "Priority", context: "editor/NLPCodeMirrorAutocomplete: getPrioritySuggestions info" })),
 		}));
 }

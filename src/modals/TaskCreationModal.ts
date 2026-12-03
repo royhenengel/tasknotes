@@ -78,6 +78,15 @@ export interface TaskCreationOptions {
 	bodyTemplate?: string; // LifeOS fork: template chosen for this task
 }
 
+// LifeOS fork: values of the four priorities offered by the "!" trigger and
+// what each one sets. Order in settings: urgent and important first.
+const LIFEOS_PRIORITY_QUADRANTS: Record<string, { urgent: boolean; important: boolean }> = {
+	"urgent-important": { urgent: true, important: true },
+	"important": { urgent: false, important: true },
+	"urgent": { urgent: true, important: false },
+	"not-urgent-not-important": { urgent: false, important: false },
+};
+
 type OpenTaskAfterCreationMode = TaskNotesPlugin["settings"]["openTaskAfterCreation"];
 type CreatedTaskOpenMode = Exclude<OpenTaskAfterCreationMode, "none">;
 
@@ -325,7 +334,10 @@ export class TaskCreationModal extends TaskModal {
 
 		if (parsed.title) layer.title = parsed.title;
 		if (parsed.status) layer.status = parsed.status;
-		if (parsed.priority) layer.priority = parsed.priority;
+		// LifeOS fork: priority is retired. "!" picks an Eisenhower quadrant,
+		// which sets the Urgent and Important user fields (applied below).
+		const quadrant = parsed.priority ? LIFEOS_PRIORITY_QUADRANTS[parsed.priority] : undefined;
+		if (parsed.priority && !quadrant) layer.priority = parsed.priority;
 		if (parsed.dueDate) {
 			layer.dueDate = parsed.dueTime
 				? combineDateAndTime(parsed.dueDate, parsed.dueTime)
@@ -351,6 +363,12 @@ export class TaskCreationModal extends TaskModal {
 			for (const [fieldId, value] of Object.entries(parsed.userFields)) {
 				const userField = this.plugin.settings.userFields?.find((f) => f.id === fieldId);
 				if (userField) layer.userFields[userField.key] = value;
+			}
+		}
+		if (quadrant) {
+			const keys = new Set((this.plugin.settings.userFields ?? []).map((f) => f.key));
+			if (keys.has("urgent") && keys.has("important")) {
+				layer.userFields = { ...(layer.userFields ?? {}), ...quadrant };
 			}
 		}
 

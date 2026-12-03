@@ -63,6 +63,9 @@ export function createTaskModalConfiguredUserField(
 	switch (field.type) {
 		case "text":
 		case "list": {
+			// LifeOS fork: a property with a defined option list, or one that
+			// links to notes, uses the shared chips and option popup.
+			if (createLifeOsPickerControl(context, options, setting)) break;
 			setting.addText((text) => {
 				const currentValue = values[field.key];
 				const displayValue = Array.isArray(currentValue)
@@ -304,4 +307,99 @@ function registerTextInput(
 
 function getTextValue(text: TextComponent): string {
 	return typeof text.getValue === "function" ? text.getValue() : text.inputEl.value;
+}
+
+// --- LifeOS fork -----------------------------------------------------------
+
+interface LifeOsPickerField {
+	kind: "select" | "multi";
+}
+
+interface LifeOsPickerApi {
+	resolveField(className: string, key: string): LifeOsPickerField | null;
+	renderValue(el: HTMLElement, field: LifeOsPickerField, values: string[]): void;
+	openPicker(options: {
+		anchor: HTMLElement;
+		field: LifeOsPickerField;
+		values: string[];
+		onChange: (values: string[]) => void;
+	}): { close(): void };
+}
+
+const LIFEOS_PICKER_PLUGIN_ID = "bases-custom-table";
+const LIFEOS_FILE_CLASS_KEY = "fileClass";
+
+function getLifeOsPickerApi(app: App): LifeOsPickerApi | null {
+	const plugins = (app as unknown as { plugins?: { plugins?: Record<string, { api?: unknown }> } })
+		.plugins?.plugins;
+	const api = plugins?.[LIFEOS_PICKER_PLUGIN_ID]?.api as LifeOsPickerApi | null | undefined;
+	return api && typeof api.resolveField === "function" ? api : null;
+}
+
+function toPickerValues(value: unknown): string[] {
+	if (value === null || value === undefined || value === "") return [];
+	const list = Array.isArray(value) ? value : [value];
+	return list
+		.filter((entry) => entry !== null && entry !== undefined && entry !== "")
+		.map(userFieldValueToString);
+}
+
+/**
+ * Shows a user field as static chips that open the option popup of the Bases
+ * Custom Table plugin, so the dialog matches the tables and the Properties
+ * block and reads the same file class definitions. Returns false when that
+ * plugin is missing or the property has no definition; the caller then renders
+ * the regular text input.
+ */
+function createLifeOsPickerControl(
+	context: TaskModalUserFieldContext,
+	options: TaskModalUserFieldControlOptions,
+	setting: Setting
+): boolean {
+	const { field, values, onValueChange } = options;
+	const api = getLifeOsPickerApi(context.app);
+	if (!api) return false;
+
+	const classField = context.plugin.settings?.userFields?.find(
+		(candidate) => candidate.key === LIFEOS_FILE_CLASS_KEY
+	);
+	const className = userFieldValueToString(
+		values[LIFEOS_FILE_CLASS_KEY] ?? classField?.defaultValue ?? ""
+	);
+	const pickerField = className ? api.resolveField(className, field.key) : null;
+	if (!pickerField) return false;
+
+	let current = toPickerValues(values[field.key]);
+	const holder = setting.controlEl.createDiv({ cls: "tn-lifeos-picker" });
+	holder.tabIndex = 0;
+	holder.setAttribute("role", "button");
+	api.renderValue(holder, pickerField, current);
+
+	const open = () => {
+		api.openPicker({
+			anchor: holder,
+			field: pickerField,
+			values: current,
+			onChange: (next) => {
+				current = next;
+				api.renderValue(holder, pickerField, current);
+				if (field.type === "list" || pickerField.kind === "multi") {
+					onValueChange(field.key, current);
+				} else {
+					onValueChange(field.key, current[0] ?? "");
+				}
+			},
+		});
+	};
+	holder.addEventListener("click", (event) => {
+		event.preventDefault();
+		open();
+	});
+	holder.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter" && event.key !== " ") return;
+		event.preventDefault();
+		event.stopPropagation();
+		open();
+	});
+	return true;
 }
