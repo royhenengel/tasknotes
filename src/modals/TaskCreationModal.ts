@@ -79,6 +79,7 @@ export interface TaskCreationOptions {
 }
 
 import { LIFEOS_PRIORITY_QUADRANTS } from "./lifeOsQuadrants";
+import { TaskTemplateChoiceModal } from "./TaskTemplateChoiceModal";
 
 type OpenTaskAfterCreationMode = TaskNotesPlugin["settings"]["openTaskAfterCreation"];
 type CreatedTaskOpenMode = Exclude<OpenTaskAfterCreationMode, "none">;
@@ -135,6 +136,31 @@ export class TaskCreationModal extends TaskModal {
 		this.nlParser = NaturalLanguageParser.fromPlugin(plugin);
 	}
 
+
+	/**
+	 * LifeOS fork: every way of opening this dialog (command, New button in a view,
+	 * calendar, inline) first asks which kind of task to create when two or more named
+	 * templates are configured. "Create more" and callers that already chose a template
+	 * pass `bodyTemplate` and are not asked again.
+	 */
+	override open(): void {
+		if (this.options.bodyTemplate !== undefined) {
+			super.open();
+			return;
+		}
+		const choices = (this.plugin.settings?.taskCreationDefaults?.bodyTemplateChoices ?? []).filter(
+			(choice) => choice?.name?.trim() && choice?.path?.trim()
+		);
+		if (choices.length < 2) {
+			if (choices[0]) this.options.bodyTemplate = choices[0].path;
+			super.open();
+			return;
+		}
+		new TaskTemplateChoiceModal(this.app, choices, (choice) => {
+			this.options.bodyTemplate = choice.path;
+			super.open();
+		}).open();
+	}
 	getModalTitle(): string {
 		return this.t(msg({ message: "Create task", context: "modals.taskCreation.title" }));
 	}
