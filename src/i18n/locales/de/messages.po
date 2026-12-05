@@ -9105,6 +9105,7 @@ msgstr "Prioritäten"
 #: src/components/BatchContextMenu.ts
 #: src/components/TaskContextMenu.ts
 #: src/modals/TaskActionPaletteModal.ts
+#: src/modals/taskModalActionIconStates.ts
 msgctxt "contextMenus.task.priority"
 msgid "Priority"
 msgstr "Priorität"

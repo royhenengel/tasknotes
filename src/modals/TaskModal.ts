@@ -120,6 +120,11 @@ import { createTaskModalTitleEditor } from "./taskModalTitleEditor";
 import { setTaskModalDetailsCollapsed } from "./taskModalLayout";
 import { resizeTaskModalTitleTextarea } from "./taskModalTitleInput";
 import { TaskFormModel, type TaskFormErrorField } from "./taskFormModel";
+import {
+	LIFEOS_PRIORITY_QUADRANTS,
+	isLifeOsQuadrantMode,
+	lifeOsQuadrantPriority,
+} from "./lifeOsQuadrants";
 import type { TaskSaveOutcome } from "./taskModalSave";
 import { ConfirmationModal } from "./ConfirmationModal";
 import {
@@ -889,17 +894,7 @@ export abstract class TaskModal extends Modal {
 				dataType: "priority",
 				chip: true,
 			},
-			{
-				iconName: "flag-triangle-right",
-				tooltip: this.t(
-					msg({ message: "Set due date", context: "modals.task.actions.due" })
-				),
-				onClick: (_, event) => {
-					this.showDatePicker(event, "due");
-				},
-				dataType: "due-date",
-				chip: true,
-			},
+			// LifeOS fork: the day to work on the task comes before its due date.
 			{
 				iconName: "calendar-clock",
 				tooltip: this.t(
@@ -909,6 +904,17 @@ export abstract class TaskModal extends Modal {
 					this.showDatePicker(event, "scheduled");
 				},
 				dataType: "scheduled-date",
+				chip: true,
+			},
+			{
+				iconName: "flag-triangle-right",
+				tooltip: this.t(
+					msg({ message: "Set due date", context: "modals.task.actions.due" })
+				),
+				onClick: (_, event) => {
+					this.showDatePicker(event, "due");
+				},
+				dataType: "due-date",
 				chip: true,
 			},
 			{
@@ -1461,11 +1467,21 @@ export abstract class TaskModal extends Modal {
 		this.propertyPicker = showTaskModalReminderPicker(this.getActionMenuContext(), anchor, taskBase);
 	}
 
+	/**
+	 * LifeOS fork: with the Eisenhower quadrants configured, the priority shown by the
+	 * chip and its picker is read from the Urgent and Important toggles.
+	 */
+	protected currentPriority(): string {
+		return isLifeOsQuadrantMode(this.plugin.settings)
+			? lifeOsQuadrantPriority(this.form.values.userFields)
+			: this.form.values.priority;
+	}
+
 	protected getActionMenuState(): TaskModalActionMenuState {
 		return createTaskModalActionMenuState({
 			title: this.form.values.title,
 			status: this.form.values.status,
-			priority: this.form.values.priority,
+			priority: this.currentPriority(),
 			dueDate: this.form.values.dueDate,
 			scheduledDate: this.form.values.scheduledDate,
 			recurrenceRule: this.form.values.recurrenceRule,
@@ -1490,7 +1506,18 @@ export abstract class TaskModal extends Modal {
 				this.form.edit("status", value);
 			},
 			setPriority: (value) => {
-				this.form.edit("priority", value);
+				// LifeOS fork: a quadrant sets the two toggles. Clearing turns both off.
+				const quadrant = isLifeOsQuadrantMode(this.plugin.settings)
+					? value
+						? LIFEOS_PRIORITY_QUADRANTS[value]
+						: { urgent: false, important: false }
+					: undefined;
+				if (!quadrant) {
+					this.form.edit("priority", value);
+					return;
+				}
+				this.form.editUserField("urgent", quadrant.urgent);
+				this.form.editUserField("important", quadrant.important);
 			},
 			setRecurrenceRule: (value) => {
 				this.form.edit("recurrenceRule", value);

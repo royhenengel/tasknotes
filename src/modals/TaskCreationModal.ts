@@ -78,14 +78,7 @@ export interface TaskCreationOptions {
 	bodyTemplate?: string; // LifeOS fork: template chosen for this task
 }
 
-// LifeOS fork: values of the four priorities offered by the "!" trigger and
-// what each one sets. Order in settings: urgent and important first.
-const LIFEOS_PRIORITY_QUADRANTS: Record<string, { urgent: boolean; important: boolean }> = {
-	"urgent-important": { urgent: true, important: true },
-	"important": { urgent: false, important: true },
-	"urgent": { urgent: true, important: false },
-	"not-urgent-not-important": { urgent: false, important: false },
-};
+import { LIFEOS_PRIORITY_QUADRANTS } from "./lifeOsQuadrants";
 
 type OpenTaskAfterCreationMode = TaskNotesPlugin["settings"]["openTaskAfterCreation"];
 type CreatedTaskOpenMode = Exclude<OpenTaskAfterCreationMode, "none">;

@@ -203,7 +203,11 @@ function updatePriorityIcon(
 	if (!icon) return;
 
 	const priorityConfig = state.priorityConfigs.find((config) => config.value === state.priority);
-	const priorityLabel = priorityConfig ? configLabel(priorityConfig) : state.priority;
+	// LifeOS fork: a chip with no priority still names itself.
+	const priorityLabel = priorityConfig
+		? configLabel(priorityConfig)
+		: state.priority ||
+			context.translate(msg({ message: "Priority", context: "contextMenus.task.priority" }));
 	const priorityGlyph = priorityGlyphState(state.priority, state.priorityConfigs);
 	renderConfiguredGlyph(icon, priorityConfig?.icon, priorityGlyph, (host) =>
 		renderPriorityGlyph(host, priorityGlyph)

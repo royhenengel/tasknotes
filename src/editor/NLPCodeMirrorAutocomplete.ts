@@ -19,6 +19,8 @@ import { ProjectMetadataResolver, ProjectEntry } from "../utils/projectMetadataR
 import { parseDisplayFieldsRow } from "../utils/projectAutosuggestDisplayFieldsParser";
 import { createTaskNotesLogger } from "../utils/tasknotesLogger";
 import { createElementInDocument } from "../utils/documentDom";
+import { setIcon } from "obsidian";
+import { priorityGlyphState, renderPriorityGlyph, type PriorityGlyphState } from "../ui/kit/glyphs";
 
 const tasknotesLogger = createTaskNotesLogger({ tag: "Editor/NLPCodeMirrorAutocomplete" });
 
@@ -72,6 +74,12 @@ export function createNLPAutocomplete(plugin: TaskNotesPlugin): Extension[] {
 		maxRenderedOptions: 10,
 		// Custom rendering for project suggestions with metadata
 		addToOptions: [
+			{
+				// LifeOS fork: priority suggestions show the same dot as the priority picker
+				render: (completion: Completion, _state: unknown, view: EditorView) =>
+					renderPriorityCompletionGlyph(completion, view.dom.ownerDocument),
+				position: 20, // Where the type icon goes
+			},
 			{
 				render: (completion: Completion, _state: unknown, view: EditorView) =>
 					renderProjectCompletionMetadata(completion, view.dom.ownerDocument),
@@ -183,6 +191,24 @@ export function createNLPCompletionSource(
 			...(to > context.pos ? { filter: false } : { validFor: /^[\w\s-]*$/ }),
 		};
 	};
+}
+
+interface PriorityCompletion extends Completion {
+	priorityGlyph?: { state: PriorityGlyphState; color?: string; icon?: string };
+}
+
+export function renderPriorityCompletionGlyph(
+	completion: Completion,
+	doc: Document = activeDocument
+): HTMLElement | null {
+	const glyph = (completion as PriorityCompletion).priorityGlyph;
+	if (!glyph) return null;
+	const host = createElementInDocument(doc, "span");
+	host.className = "cm-priority-suggestion__glyph";
+	if (glyph.color) host.style.color = glyph.color;
+	if (glyph.icon) setIcon(host, glyph.icon);
+	else renderPriorityGlyph(host, glyph.state);
+	return host;
 }
 
 export function renderProjectCompletionMetadata(
@@ -541,7 +567,12 @@ function getPrioritySuggestions(query: string, plugin: TaskNotesPlugin): Complet
 		.map((p, index) => ({
 			label: configLabel(p),
 			apply: p.value + " ",
-			type: "text",
+			// LifeOS fork: no type icon. The dot from the priority picker is drawn instead.
+			priorityGlyph: {
+				state: priorityGlyphState(p.value, priorities),
+				color: p.color,
+				icon: p.icon,
+			},
 			// LifeOS fork: keep the order from settings (the list is otherwise
 			// sorted by label), so the most important quadrant comes first.
 			boost: 50 - index,

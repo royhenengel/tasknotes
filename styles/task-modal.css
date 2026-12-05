@@ -224,6 +224,29 @@
     color: var(--text-muted);
 }
 
+/* LifeOS fork: the priority dot in "!" suggestions, as in the priority picker.
+   The suggestion list is attached outside the plugin scope, so the unique class
+   carries the rule. */
+.cm-tooltip-autocomplete .cm-priority-suggestion__glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin-right: var(--size-4-2);
+    vertical-align: middle;
+}
+
+.cm-tooltip-autocomplete .cm-priority-suggestion__glyph svg {
+    width: 16px;
+    height: 16px;
+}
+
+.cm-tooltip-autocomplete li:has(> .cm-priority-suggestion__glyph) > .cm-completionIcon {
+    display: none;
+}
+
 /* Match highlighting in completion */
 .tasknotes-plugin .cm-completionMatchedText {
     text-decoration: underline;

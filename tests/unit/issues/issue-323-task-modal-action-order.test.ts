@@ -63,8 +63,9 @@ describe("Issue #323: task modal action order", () => {
 		expect(actionTypes).toEqual([
 			"status",
 			"priority",
-			"due-date",
+			// LifeOS fork: the scheduled date comes before the due date.
 			"scheduled-date",
+			"due-date",
 			"recurrence",
 			"reminders",
 			"projects",
